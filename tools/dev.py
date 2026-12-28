@@ -1,0 +1,67 @@
+"""Launch the local single-user workspace with fresh process-local tokens."""
+from pathlib import Path
+import os
+import secrets
+import subprocess
+import sys
+import time
+import urllib.request
+import socket
+
+ROOT = Path(__file__).resolve().parents[1]
+flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+children = []
+user, service = secrets.token_hex(32), secrets.token_hex(32)
+
+
+def start(directory, args, **env):
+    children.append(subprocess.Popen(args, cwd=ROOT / directory,
+                                     env={**os.environ, **env}, creationflags=flags))
+
+
+def wait_for(url, headers=None):
+    for _ in range(100):
+        if any(p.poll() is not None for p in children):
+            raise RuntimeError("A service exited during startup")
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=headers or {}), timeout=1):
+                return
+        except OSError:
+            time.sleep(.4)
+    raise TimeoutError(url)
+
+
+if __name__ == "__main__":
+    stop = ROOT / ".local" / "stop"
+    stop.parent.mkdir(exist_ok=True)
+    if "--stop" in sys.argv:
+        stop.touch()
+        sys.exit(0)
+    for port in (18080, 18081, 15173):
+        with socket.socket() as sock:
+            if sock.connect_ex(("127.0.0.1", port)) == 0:
+                sys.exit(f"Local port {port} is busy")
+    stop.unlink(missing_ok=True)
+    try:
+        start("planner", [sys.executable, "-m", "uvicorn", "main:app", "--host", "127.0.0.1",
+                          "--port", "18081"], REALENV_SERVICE_TOKEN=service,
+              LANGCHAIN_TRACING_V2="false", LANGSMITH_TRACING="false")
+        start("control", ["java", "-Dfile.encoding=UTF-8", "-jar", "target/control-0.1.0.jar"],
+              REALENV_SERVICE_TOKEN=service, REALENV_USER_TOKEN=user)
+        wait_for("http://127.0.0.1:18081/health")
+        wait_for("http://127.0.0.1:18080/api/v1/projects", {"Authorization": "Bearer " + user})
+        start("web", ["node", "node_modules/vite/bin/vite.js"], REALENV_USER_TOKEN=user)
+        wait_for("http://127.0.0.1:15173/api/v1/projects", {"X-RealEnv": "workbench"})
+        print("Ready at http://127.0.0.1:15173  |  Ctrl+C to stop", flush=True)
+        while all(p.poll() is None for p in children):
+            if stop.exists():
+                sys.exit(0)
+            time.sleep(1)
+        raise RuntimeError("A service stopped")
+    except KeyboardInterrupt:
+        pass
+    finally:
+        for child in reversed(children):
+            if child.poll() is None:
+                child.terminate()
+            child.wait()
