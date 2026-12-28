@@ -215,7 +215,8 @@
               "A",
               "B",
               "C"
-            ]
+            ],
+            "description": "A 本地规则，B 仅需求与接口，C 加入数据模型和代码。B/C 发送候选片段给配置的模型服务。"
           },
           "useKnowledge": {
             "type": "boolean"
@@ -298,8 +299,7 @@
           "cases": {
             "type": "array",
             "items": {
-              "type": "object",
-              "additionalProperties": true
+              "$ref": "#/components/schemas/PlannedCase"
             },
             "minItems": 1
           },
@@ -307,7 +307,28 @@
             "type": "array",
             "items": {
               "type": "object",
-              "additionalProperties": true
+              "properties": {
+                "criterion": {
+                  "type": "string"
+                },
+                "caseIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "caseId": {
+                  "type": "string"
+                },
+                "covered": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "criterion",
+                "caseIds",
+                "covered"
+              ]
             },
             "minItems": 1
           },
@@ -316,8 +337,21 @@
             "items": {
               "type": "object",
               "additionalProperties": true
-            },
-            "minItems": 1
+            }
+          },
+          "strategy": {
+            "type": "string",
+            "enum": [
+              "A",
+              "B",
+              "C"
+            ],
+            "description": "A 本地规则，B 仅需求与接口，C 加入数据模型和代码。B/C 发送候选片段给配置的模型服务。"
+          },
+          "versionId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
           }
         },
         "required": [
@@ -949,8 +983,7 @@
           "cases": {
             "type": "array",
             "items": {
-              "type": "object",
-              "additionalProperties": true
+              "$ref": "#/components/schemas/PlannedCase"
             },
             "minItems": 1
           },
@@ -1140,6 +1173,268 @@
           "durationSeconds",
           "concurrency",
           "targetRps"
+        ]
+      },
+      "PlannedStep": {
+        "type": "object",
+        "properties": {
+          "stepNo": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "http.request"
+            ]
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "GET",
+              "POST",
+              "PUT",
+              "PATCH",
+              "DELETE"
+            ]
+          },
+          "path": {
+            "type": "string"
+          },
+          "inputs": {
+            "type": "object"
+          },
+          "dependsOn": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "instruction": {
+            "type": "string"
+          },
+          "ref": {
+            "type": "string"
+          },
+          "bindings": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "required": [
+                "stepNo",
+                "responsePath"
+              ],
+              "properties": {
+                "stepNo": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "responsePath": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "required": [
+          "stepNo",
+          "action",
+          "method",
+          "path",
+          "inputs",
+          "dependsOn",
+          "instruction",
+          "ref"
+        ]
+      },
+      "CaseAssertion": {
+        "type": "object",
+        "properties": {
+          "metric": {
+            "type": "string"
+          },
+          "operator": {
+            "type": "string",
+            "enum": [
+              "eq",
+              "lte",
+              "matches"
+            ]
+          },
+          "value": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              }
+            ]
+          }
+        },
+        "required": [
+          "metric",
+          "operator",
+          "value"
+        ]
+      },
+      "SourceReference": {
+        "type": "object",
+        "properties": {
+          "file": {
+            "type": "string"
+          },
+          "line": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "PRD",
+              "API",
+              "MODEL",
+              "CODE"
+            ]
+          },
+          "sourceId": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "NUMBER",
+              "SEMANTIC"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "ref": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "file",
+          "line",
+          "kind",
+          "sourceId",
+          "title",
+          "lines"
+        ]
+      },
+      "PlannedCase": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "sourceId": {
+            "type": "string"
+          },
+          "refs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SourceReference"
+            }
+          },
+          "expected": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "routes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "risk": {
+            "type": "string",
+            "enum": [
+              "UNKNOWN",
+              "WRITE"
+            ]
+          },
+          "issue": {
+            "type": "string"
+          },
+          "criterionCode": {
+            "type": "string"
+          },
+          "criterionTitle": {
+            "type": "string"
+          },
+          "scenarioKind": {
+            "type": "string",
+            "enum": [
+              "NORMAL",
+              "NEGATIVE",
+              "BOUNDARY",
+              "CROSS_MODULE"
+            ]
+          },
+          "preconditions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlannedStep"
+            }
+          },
+          "assertion": {
+            "$ref": "#/components/schemas/CaseAssertion"
+          },
+          "model": {
+            "type": "string"
+          },
+          "promptVersion": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "READY",
+              "PENDING",
+              "DEFERRED"
+            ]
+          }
+        },
+        "required": [
+          "code",
+          "title",
+          "sourceId",
+          "refs",
+          "expected",
+          "action",
+          "role",
+          "routes",
+          "risk",
+          "issue"
         ]
       }
     }

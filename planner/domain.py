@@ -1,0 +1,66 @@
+"""Contracts shared by the graph, HTTP adapter and planning strategies."""
+
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+Strategy = Literal["A", "B", "C"]
+Kind = Literal["PRD", "API", "MODEL", "CODE"]
+Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
+
+
+class PlanningError(Exception):
+    """Stable public code. Never expose provider diagnostics or user documents."""
+
+
+class Unit(BaseModel):
+    id: str
+    kind: Kind
+    path: str
+    content: str = Field(max_length=60000)
+
+
+class Config(BaseModel):
+    strategy: Strategy
+    useKnowledge: Literal[False] = False
+
+
+class Work(BaseModel):
+    jobId: str
+    versionId: str
+    config: Config
+    units: list[Unit] = Field(min_length=1, max_length=32)
+
+
+class StrictOutput(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
+
+
+class Link(StrictOutput):
+    ref: Text
+    reason: Text
+
+
+class Step(StrictOutput):
+    routeId: Text
+    instruction: Text
+    inputs: dict[Text, str | int | bool] = Field(default_factory=dict, max_length=12)
+    dependsOn: list[int] = Field(default_factory=list, max_length=8)
+
+
+class Scenario(StrictOutput):
+    title: Text
+    kind: Literal["NORMAL", "BOUNDARY", "NEGATIVE", "CROSS_MODULE"]
+    preconditions: list[Text] = Field(default_factory=list, max_length=6)
+    steps: list[Step] = Field(min_length=1, max_length=8)
+
+
+class Decision(StrictOutput):
+    criterion: Text
+    links: list[Link] = Field(max_length=12)
+    scenarios: list[Scenario] = Field(max_length=3)
+    uncertainty: str = Field(default="", max_length=250)
+
+
+class Proposal(StrictOutput):
+    decisions: list[Decision] = Field(min_length=1, max_length=6)

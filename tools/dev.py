@@ -1,4 +1,5 @@
 """Launch the local single-user workspace with fresh process-local tokens."""
+
 from pathlib import Path
 import os
 import secrets
@@ -15,8 +16,16 @@ user, service = secrets.token_hex(32), secrets.token_hex(32)
 
 
 def start(directory, args, **env):
-    children.append(subprocess.Popen(args, cwd=ROOT / directory,
-                                     env={**os.environ, **env}, creationflags=flags))
+    child_env = dict(os.environ)
+    if directory != "planner":
+        for key in list(child_env):
+            if key.startswith("REALENV_LLM_") or key.endswith("_API_KEY"):
+                del child_env[key]
+    children.append(
+        subprocess.Popen(
+            args, cwd=ROOT / directory, env={**child_env, **env}, creationflags=flags
+        )
+    )
 
 
 def wait_for(url, headers=None):
@@ -24,10 +33,12 @@ def wait_for(url, headers=None):
         if any(p.poll() is not None for p in children):
             raise RuntimeError("A service exited during startup")
         try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers=headers or {}), timeout=1):
+            with urllib.request.urlopen(
+                urllib.request.Request(url, headers=headers or {}), timeout=1
+            ):
                 return
         except OSError:
-            time.sleep(.4)
+            time.sleep(0.4)
     raise TimeoutError(url)
 
 
@@ -43,13 +54,33 @@ if __name__ == "__main__":
                 sys.exit(f"Local port {port} is busy")
     stop.unlink(missing_ok=True)
     try:
-        start("planner", [sys.executable, "-m", "uvicorn", "main:app", "--host", "127.0.0.1",
-                          "--port", "18081"], REALENV_SERVICE_TOKEN=service,
-              LANGCHAIN_TRACING_V2="false", LANGSMITH_TRACING="false")
-        start("control", ["java", "-Dfile.encoding=UTF-8", "-jar", "target/control-0.1.0.jar"],
-              REALENV_SERVICE_TOKEN=service, REALENV_USER_TOKEN=user)
+        start(
+            "planner",
+            [
+                sys.executable,
+                "-m",
+                "uvicorn",
+                "main:app",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                "18081",
+            ],
+            REALENV_SERVICE_TOKEN=service,
+            LANGCHAIN_TRACING_V2="false",
+            LANGSMITH_TRACING="false",
+        )
+        start(
+            "control",
+            ["java", "-Dfile.encoding=UTF-8", "-jar", "target/control-0.1.0.jar"],
+            REALENV_SERVICE_TOKEN=service,
+            REALENV_USER_TOKEN=user,
+        )
         wait_for("http://127.0.0.1:18081/health")
-        wait_for("http://127.0.0.1:18080/api/v1/projects", {"Authorization": "Bearer " + user})
+        wait_for(
+            "http://127.0.0.1:18080/api/v1/projects",
+            {"Authorization": "Bearer " + user},
+        )
         start("web", ["node", "node_modules/vite/bin/vite.js"], REALENV_USER_TOKEN=user)
         wait_for("http://127.0.0.1:15173/api/v1/projects", {"X-RealEnv": "workbench"})
         print("Ready at http://127.0.0.1:15173  |  Ctrl+C to stop", flush=True)
