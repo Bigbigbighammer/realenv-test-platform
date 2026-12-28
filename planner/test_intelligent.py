@@ -97,6 +97,20 @@ def test_unnumbered_prd_and_explicit_response_binding():
     assert "id" not in step["inputs"]
 
 
+def test_repeated_endpoint_shares_only_unambiguous_cited_extractions():
+    work = fixture()
+    api = next(u for u in work.units if u.kind == "API")
+    api.content += "\n## 另一处上传说明\nPOST /files\n提取：id=$.data.id"
+    proposal = decision()
+    assert not run(work, [proposal], [])[0]["steps"][1]["bindings"]
+    proposal["links"].append({"ref": "D2", "reason": "上传响应说明"})
+    step = run(work, [proposal], [])[0]["steps"][1]
+    assert step["bindings"]["id"]["responsePath"] == "$.data.id"
+    api.content = api.content.replace("POST /files\nGET", "POST /files\n提取：id=$.id\nGET")
+    with pytest.raises(PlanningError, match="INVALID_DEPENDENCY"):
+        run(work, [proposal], [])
+
+
 def test_rejects_credentials_before_transport():
     work = fixture()
     work.units[0].content += "\npassword: invalid"

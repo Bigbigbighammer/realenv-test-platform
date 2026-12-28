@@ -111,30 +111,43 @@ def make_batch(doc: Index, requirements: list[Section]) -> Batch:
     return Batch(payload, allowed, routes)
 
 
-def bindings(steps: list[dict], dependencies: list[int], path: str, doc: Index) -> dict:
+def extraction_rules(doc: Index, selected: set[str]) -> dict:
+    """Merge repeated endpoints across cited API sections, preserving conflicts."""
+    rules = {}
+    for ref in selected:
+        section = doc.evidence[ref]
+        if section.unit.kind != "API":
+            continue
+        routes = set(section.routes)
+        route = None
+        for line in section.lines:
+            if line in routes:
+                route = tuple(line.split())
+            match = re.fullmatch(r"提取[:：]\s*(\w+)\s*=\s*(\$(?:\.\w+)+)", line)
+            if match and route:
+                key, source = match.groups()
+                rules.setdefault(route, {}).setdefault(key, set()).add(source)
+    return rules
+
+
+def bindings(steps: list[dict], dependencies: list[int], path: str, rules: dict) -> dict:
     """Bind path variables only to response fields explicitly declared by the contract."""
     outputs = {}
     for number in dependencies:
         previous = steps[number - 1]
-        section = doc.evidence[previous["ref"]]
-        route = None
-        for line in section.lines:
-            if line in section.routes:
-                route = line.split()
-            match = re.fullmatch(r"提取[:：]\s*(\w+)\s*=\s*(\$(?:\.\w+)+)", line)
-            if not match or route != [previous["method"], previous["path"]]:
-                continue
-            key, source = match.groups()
+        route = previous["method"], previous["path"]
+        for key, sources in rules.get(route, {}).items():
             if "{" + key + "}" not in path:
                 continue
-            if key in outputs:
+            if key in outputs or len(sources) != 1:
                 raise PlanningError("INVALID_DEPENDENCY")
+            (source,) = sources
             outputs[key] = {"stepNo": number, "responsePath": source}
     return outputs
 
 
 def compile_steps(
-    scenario: Scenario, selected: set[str], routes: dict, doc: Index
+    scenario: Scenario, selected: set[str], routes: dict, rules: dict
 ) -> list[dict]:
     steps = []
     for i, step in enumerate(scenario.steps, 1):
@@ -145,7 +158,7 @@ def compile_steps(
             raise PlanningError("INVALID_DEPENDENCY")
         method, path = routes[step.routeId].split(maxsplit=1)
         deps = sorted(set(step.dependsOn))
-        bound = bindings(steps, deps, path, doc)
+        bound = bindings(steps, deps, path, rules)
         steps.append(
             {
                 "stepNo": i,
@@ -188,8 +201,9 @@ def materialize(doc: Index, batch: Batch, decision: Decision) -> list[dict]:
         return [{**base, "issue": issue or "缺少可验证场景", "steps": []}]
     cases = []
     seen = set()
+    rules = extraction_rules(doc, selected)
     for scenario in decision.scenarios:
-        steps = compile_steps(scenario, selected, batch.routes, doc)
+        steps = compile_steps(scenario, selected, batch.routes, rules)
         fingerprint = json.dumps(
             [
                 scenario.preconditions,
