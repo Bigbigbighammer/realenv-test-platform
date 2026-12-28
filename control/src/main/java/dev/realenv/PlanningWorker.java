@@ -10,7 +10,6 @@ import org.springframework.context.event.EventListener;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.client.*;
 
 @Component
@@ -32,18 +31,15 @@ class PlanningWorker {
           "MISSING_SOURCES");
   private final Store store;
   private final PlanWriter writer;
-  private final TransactionTemplate transaction;
   private final RestClient planner;
 
   PlanningWorker(
       Store store,
       PlanWriter writer,
-      TransactionTemplate transaction,
       @Value("${planner.url}") String url,
       @Value("${service.token}") String token) {
     this.store = store;
     this.writer = writer;
-    this.transaction = transaction;
     var factory = new SimpleClientHttpRequestFactory();
     factory.setConnectTimeout(3000);
     factory.setReadTimeout(270_000);
@@ -131,12 +127,7 @@ class PlanningWorker {
         || !version.equals(draft.path("versionId").asText())
         || !draft.path("cases").isArray()
         || draft.get("cases").isEmpty()) throw Fault.bad("规划返回无效");
-    transaction.executeWithoutResult(
-        t -> {
-          writer.save(project, version, id, draft.get("cases"), strategy);
-          store.db.update(
-              "update job set status='SUCCEEDED',updated_at=current_timestamp where id=?", id);
-        });
+    writer.save(project, version, id, draft.get("cases"), strategy);
   }
 
   private String classify(RestClientResponseException ex) {

@@ -40,7 +40,7 @@ class PlanWriterTest {
     store.db.update(
         """
         insert into job(id,version_id,config,status,updated_at)
-        values('j','v','{"strategy":"B"}','SUCCEEDED',current_timestamp)
+        values('j','v','{"strategy":"B"}','RUNNING',current_timestamp)
         """);
   }
 
@@ -90,9 +90,9 @@ class PlanWriterTest {
 
   @Test
   void rejectsMissingModelAndCodeForFullContext() {
-    var request = new PlanningJobs.Request("v", "C", false);
+    var request = new PlanningJobService.Request("v", "C", false);
     assertThatThrownBy(() -> jobs.enqueue("p", "x", request)).isInstanceOf(Fault.class);
-    assertThat(jobs.enqueue("p", "x", new PlanningJobs.Request("v", "B", false))).isNotNull();
+    assertThat(jobs.enqueue("p", "x", new PlanningJobService.Request("v", "B", false))).isNotNull();
   }
 
   @Test

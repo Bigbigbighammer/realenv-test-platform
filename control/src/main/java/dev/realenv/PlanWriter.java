@@ -3,6 +3,7 @@ package dev.realenv;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.util.*;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 
 @Component
 class PlanWriter {
@@ -12,9 +13,22 @@ class PlanWriter {
     this.store = store;
   }
 
-  // Called within the same transaction as job completion.
-  void save(String project, String version, String job, JsonNode cases, String strategy) {
+  @Transactional
+  public void save(String project, String version, String job, JsonNode cases, String strategy) {
     store.lockProject(project);
+    // Claim completion before inserting any rows. A late response cannot revive a failed job.
+    int completed =
+        store.db.update(
+            """
+            update job set status='SUCCEEDED',updated_at=current_timestamp
+            where id=? and version_id=? and status='RUNNING'
+            and exists (select 1 from source_version where id=? and project_id=?)
+            """,
+            job,
+            version,
+            version,
+            project);
+    if (completed != 1) throw Fault.conflict("任务已结束或资料版本不匹配");
     String plan = store.id();
     Integer next =
         store.db.queryForObject(

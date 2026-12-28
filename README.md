@@ -98,7 +98,8 @@ npm.cmd --prefix web run build
 ## 维护与验证
 
 - `planner/documents.py` 建立本地资料索引，`domain.py` 定义严格输出结构，`provider.py` 负责模型协议，`generation.py` 从可信原文还原路由、绑定与断言。变更提示词时同步更新 PROMPT_VERSION。
-- `PlanningJobs` 处理提交和查询，`PlanningWorker` 处理出队和远程调用，`PlanWriter` 在单个事务内写计划、用例、步骤、断言和覆盖关系。
+- 开发前阅读 [AGENTS.md](AGENTS.md)。Java 控制器负责 HTTP 映射、请求解析和响应适配。项目与资料导入由 `ProjectService` 处理，任务提交和幂等校验由 `PlanningJobService` 处理，计划查询、暂缓和发布由 `PlanService` 处理。
+- `PlanningWorker` 在写入事务外调用规划服务。`PlanWriter` 只接受运行中且归属匹配的任务，在同一事务内更新任务状态并保存计划、用例、步骤、断言和覆盖关系。暂缓与发布要求提交当前草案的正整数 revision。
 - `web/src/planning.js` 负责异步规划和错误映射。策略选择、步骤与来源展示分为独立组件。
 - Python 使用 Ruff（CI 固定 0.17.8）执行 `ruff check planner`、`ruff format --check planner`。Java 使用 google-java-format 1.25.2。前端用 `npm --prefix web run format:check`，修复用 `npm --prefix web run format`。
 - 默认测试使用离线模拟响应与规则组，不依赖云端凭据。若已配置服务，可在独立的本地开发环境用虚拟环境中的 Python 执行 `tools/llm_smoke.py --live`。它创建测试项目，移除部分资料编号并运行 B/C 两次真实模型请求。生成结果可能波动，测试只验证预设样本的关键性质。
