@@ -1,22 +1,24 @@
 """Launch the local single-user workspace with fresh process-local tokens."""
 
-from pathlib import Path
 import os
 import secrets
+import socket
 import subprocess
 import sys
 import time
 import urllib.request
-import socket
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 children = []
 user, service = secrets.token_hex(32), secrets.token_hex(32)
+review_file = ROOT / ".local" / "review.token"
 
 
 def start(directory, args, **env):
     child_env = dict(os.environ)
+    child_env.pop("REALENV_REVIEWER_TOKEN", None)
     if directory != "planner":
         for key in list(child_env):
             if key.startswith("REALENV_LLM_") or key.endswith("_API_KEY"):
@@ -53,6 +55,13 @@ if __name__ == "__main__":
             if sock.connect_ex(("127.0.0.1", port)) == 0:
                 sys.exit(f"Local port {port} is busy")
     stop.unlink(missing_ok=True)
+    reviewer = secrets.token_hex(32)
+    # Local role simulation only. Keep the review token outside Vite's served roots.
+    review_file.unlink(missing_ok=True)
+    with open(
+        review_file, "x", opener=lambda path, flags: os.open(path, flags, 0o600)
+    ) as token:
+        token.write(reviewer)
     try:
         start(
             "planner",
@@ -75,6 +84,7 @@ if __name__ == "__main__":
             ["java", "-Dfile.encoding=UTF-8", "-jar", "target/control-0.1.0.jar"],
             REALENV_SERVICE_TOKEN=service,
             REALENV_USER_TOKEN=user,
+            REALENV_REVIEWER_TOKEN=reviewer,
         )
         wait_for("http://127.0.0.1:18081/health")
         wait_for(
@@ -92,6 +102,7 @@ if __name__ == "__main__":
     except KeyboardInterrupt:
         pass
     finally:
+        review_file.unlink(missing_ok=True)
         for child in reversed(children):
             if child.poll() is None:
                 child.terminate()

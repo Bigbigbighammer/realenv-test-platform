@@ -1,8 +1,5 @@
 package dev.realenv;
 
-import java.sql.Timestamp;
-import java.time.Duration;
-import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -16,7 +13,10 @@ class PlanningJobService {
   private final Store store;
   private final ProjectService projects;
 
-  PlanningJobService(Store store, ProjectService projects) {
+  private final RequestKeys keys;
+
+  PlanningJobService(Store store, ProjectService projects, RequestKeys keys) {
+    this.keys = keys;
     this.store = store;
     this.projects = projects;
   }
@@ -34,25 +34,13 @@ order by created_at desc,id
 
   @Transactional
   Object enqueue(String project, String key, Request request) {
-    if (key.isBlank()
-        || key.length() > 64
-        || !Set.of("A", "B", "C").contains(Objects.toString(request.strategy, ""))
+    if (!Set.of("A", "B", "C").contains(Objects.toString(request.strategy, ""))
         || !Boolean.FALSE.equals(request.useKnowledge))
       throw Fault.bad("请选择 A/B/C 组，关闭经验检索并提供有效幂等键");
-    store.lockProject(project);
-    String config = store.json(request), digest = store.digest(config);
-    var existing =
-        store.db.queryForList(
-            "select digest,response from idempotency where project_id=? and actor_id='local' and"
-                + " operation_key='plan' and request_key=?",
-            project,
-            key);
-    if (!existing.isEmpty()) {
-      var row = existing.get(0);
-      if (!digest.equals(row.get("digest"))) throw Fault.conflict("幂等键已被不同请求使用");
-      return store.read(row.get("response"));
-    }
-
+    String config = store.json(request);
+    var submission = keys.lock(project, "plan", key, config);
+    var replay = keys.replay(submission);
+    if (replay != null) return replay;
     projects.requireReadyVersion(project, request.versionId(), !"B".equals(request.strategy()));
     String id = store.id();
     var ack = Map.of("jobId", id, "status", "QUEUED");
@@ -62,17 +50,7 @@ order by created_at desc,id
         id,
         request.versionId,
         config);
-    store.db.update(
-        "insert into"
-            + " idempotency(id,project_id,actor_id,operation_key,request_key,digest,resource_id,response,expires_at)"
-            + " values(?,?,'local','plan',?,?,?,?,?)",
-        store.id(),
-        project,
-        key,
-        digest,
-        id,
-        store.json(ack),
-        Timestamp.from(Instant.now().plus(Duration.ofDays(7))));
+    keys.save(submission, id, ack);
     return ack;
   }
 

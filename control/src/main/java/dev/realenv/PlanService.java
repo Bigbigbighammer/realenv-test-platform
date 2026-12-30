@@ -51,6 +51,18 @@ class PlanService {
     return store.read(config).path("strategy").asText("A");
   }
 
+  String projectOf(String id) {
+    return (String)
+        store.one("select project_id from plan_version where id=?", id).get("project_id");
+  }
+
+  void lockActive(String id) {
+    if (!"ACTIVE"
+        .equals(
+            store.one("select status from plan_version where id=? for update", id).get("status")))
+      throw Fault.conflict("计划未生效或已归档，请重新选择计划");
+  }
+
   @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
   public Detail detail(String id) {
     var plan =
@@ -137,8 +149,7 @@ class PlanService {
   // A review can commit between the project lookup and the draft lock.
   @Transactional(isolation = Isolation.READ_COMMITTED)
   public Detail publish(String id, int revision) {
-    String project =
-        (String) store.one("select project_id from plan_version where id=?", id).get("project_id");
+    String project = projectOf(id);
     store.lockProject(project);
     lockDraft(id, revision);
     var states =

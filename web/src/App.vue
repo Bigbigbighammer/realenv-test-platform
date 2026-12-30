@@ -21,6 +21,7 @@ import {
 import { request, createPlan, downloadPlan, strategies } from './planning.js'
 import StrategyPicker from './StrategyPicker.vue'
 import CaseSteps from './CaseSteps.vue'
+import SimulationPanel from './SimulationPanel.vue'
 import prd from '../../samples/prd.md?raw'
 import api from '../../samples/api.md?raw'
 import model from '../../samples/model.md?raw'
@@ -339,6 +340,12 @@ function defer(c) {
             <progress :value="covered" :max="plan.matrix.length" />
           </div>
         </div>
+        <SimulationPanel
+          v-if="plan.status !== 'DRAFT'"
+          :key="plan.id"
+          :plan="plan"
+          :project="project"
+        />
         <div class="line toolbar">
           <h2>测试用例（{{ plan.cases.length }}）</h2>
           <div class="actions">

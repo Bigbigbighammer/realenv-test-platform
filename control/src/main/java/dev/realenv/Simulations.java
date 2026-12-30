@@ -1,0 +1,78 @@
+package dev.realenv;
+
+import com.fasterxml.jackson.databind.*;
+import java.util.Map;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+@RequestMapping("/api/v1")
+class Simulations {
+  private final ApprovalService approvals;
+  private final RunService runs;
+  private final ObjectMapper inputs;
+
+  Simulations(ApprovalService approvals, RunService runs, ObjectMapper mapper) {
+    this.approvals = approvals;
+    this.runs = runs;
+    inputs =
+        mapper
+            .copy()
+            .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+            .disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT);
+  }
+
+  private <T> T parse(JsonNode body, Class<T> type) {
+    if (!body.isObject()) throw Fault.bad("请提交完整请求");
+    try {
+      return inputs.convertValue(body, type);
+    } catch (IllegalArgumentException e) {
+      throw Fault.bad("请检查字段、时间格式和预算");
+    }
+  }
+
+  @PostMapping("/projects/{id}/environments")
+  @ResponseStatus(HttpStatus.CREATED)
+  Map<String, String> register(@PathVariable String id, @RequestBody JsonNode body) {
+    return approvals.register(id, parse(body, ApprovalService.Environment.class));
+  }
+
+  @PostMapping("/approvals")
+  @ResponseStatus(HttpStatus.CREATED)
+  ApprovalService.Approval apply(@RequestBody JsonNode body) {
+    if (!body.path("startsAt").isTextual()
+        || !body.path("expiresAt").isTextual()
+        || !body.path("budget").isObject()) throw Fault.bad("须提供审批时窗与预算");
+    for (var value : body.path("budget"))
+      if (!value.isIntegralNumber() || !value.canConvertToInt()) throw Fault.bad("预算必须为整数");
+    return approvals.apply(parse(body, SimulationPolicy.Request.class));
+  }
+
+  @PostMapping("/approvals/{id}/review")
+  ApprovalService.Approval review(
+      @PathVariable String id, @RequestAttribute String actor, @RequestBody JsonNode body) {
+    return approvals.review(id, actor, parse(body, ApprovalService.Decision.class));
+  }
+
+  @GetMapping("/approvals/{id}")
+  ApprovalService.Approval approval(@PathVariable String id) {
+    return approvals.get(id);
+  }
+
+  @PostMapping("/runs")
+  @ResponseStatus(HttpStatus.ACCEPTED)
+  Object start(@RequestHeader("Idempotency-Key") String key, @RequestBody JsonNode body) {
+    return runs.start(key, parse(body, RunService.Start.class));
+  }
+
+  @GetMapping("/runs/{id}")
+  RunService.Run status(@PathVariable String id) {
+    return runs.get(id);
+  }
+
+  @PostMapping("/runs/{id}/stop")
+  @ResponseStatus(HttpStatus.ACCEPTED)
+  RunService.Run stop(@PathVariable String id, @RequestBody JsonNode body) {
+    return runs.stop(id, parse(body, RunService.Stop.class));
+  }
+}

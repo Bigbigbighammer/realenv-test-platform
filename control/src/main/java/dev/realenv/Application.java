@@ -20,17 +20,39 @@ import org.springframework.web.multipart.MaxUploadSizeExceededException;
 @EnableScheduling
 @RestControllerAdvice
 public class Application {
+  @Bean
+  java.time.Clock clock() {
+    return java.time.Clock.systemUTC();
+  }
+
   public static void main(String[] args) {
     SpringApplication.run(Application.class, args);
   }
 
   @Bean
-  OncePerRequestFilter auth(@Value("${REALENV_USER_TOKEN:}") String token, ObjectMapper json) {
+  OncePerRequestFilter auth(
+      @Value("${REALENV_USER_TOKEN:}") String token,
+      @Value("${REALENV_REVIEWER_TOKEN:}") String reviewer,
+      ObjectMapper json) {
+    if (!token.isBlank() && token.equals(reviewer))
+      throw new IllegalStateException("Reviewer credential must be distinct");
     return new OncePerRequestFilter() {
       protected void doFilterInternal(
           HttpServletRequest req, HttpServletResponse res, FilterChain chain)
           throws IOException, ServletException {
-        if (!token.isBlank() && ("Bearer " + token).equals(req.getHeader("Authorization"))) {
+        String auth = req.getHeader("Authorization");
+        boolean review = !reviewer.isBlank() && ("Bearer " + reviewer).equals(auth);
+        String path = req.getRequestURI();
+        if (review
+            && !(("POST".equals(req.getMethod())
+                    && path.matches("/api/v1/approvals/[a-f0-9-]+/review"))
+                || ("GET".equals(req.getMethod())
+                    && path.matches("/api/v1/approvals/[a-f0-9-]+")))) {
+          res.setStatus(403);
+          res.setContentType("application/json");
+          json.writeValue(res.getOutputStream(), error("FORBIDDEN", "审核凭据仅能查看和处理审批单"));
+        } else if (review || (!token.isBlank() && ("Bearer " + token).equals(auth))) {
+          req.setAttribute("actor", review ? "reviewer" : "local");
           chain.doFilter(req, res);
         } else {
           res.setStatus(401);
@@ -48,7 +70,7 @@ public class Application {
   @ExceptionHandler(Fault.class)
   Map<String, String> handle(Fault f, HttpServletResponse res) {
     res.setStatus(f.status);
-    return error(f.code, f.getMessage());
+    return Map.of("code", f.code, "message", f.getMessage(), "requestId", f.requestId);
   }
 
   @ExceptionHandler({
@@ -66,8 +88,15 @@ class Fault extends RuntimeException {
   final int status;
   final String code;
 
+  final String requestId;
+
   Fault(int status, String code, String message) {
+    this(status, code, message, UUID.randomUUID().toString());
+  }
+
+  Fault(int status, String code, String message, String requestId) {
     super(message);
+    this.requestId = requestId;
     this.status = status;
     this.code = code;
   }

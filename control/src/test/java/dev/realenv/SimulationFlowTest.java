@@ -1,0 +1,310 @@
+package dev.realenv;
+
+import static org.assertj.core.api.Assertions.*;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.time.*;
+import java.util.*;
+import java.util.concurrent.*;
+import org.junit.jupiter.api.*;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.web.servlet.MockMvc;
+
+@SpringBootTest(
+    properties = {
+      "spring.datasource.url=jdbc:h2:mem:simulation;MODE=MySQL;DATABASE_TO_LOWER=TRUE",
+      "REALENV_USER_TOKEN=test-user",
+      "REALENV_REVIEWER_TOKEN=test-reviewer"
+    })
+@AutoConfigureMockMvc
+class SimulationFlowTest {
+  @MockBean SimulationWorker worker;
+  @MockBean Clock clock;
+  @Autowired MockMvc mvc;
+  @Autowired Store store;
+  @Autowired PlanWriter writer;
+  @Autowired PlanService plans;
+  @Autowired ApprovalService approvals;
+  @Autowired RunService runs;
+  private final Instant start = Instant.parse("2026-06-01T07:00:00Z");
+  private String plan;
+  private String project;
+  private ObjectNode input;
+  private static final String REVIEW = "/approvals/%s/review";
+  private static final Map<String, String> YES = Map.of("decision", "APPROVE", "reason", "模拟范围一致");
+
+  @BeforeEach
+  void setup() throws Exception {
+    time(0);
+    project = store.id();
+    String version = store.id(), source = store.id(), job = store.id();
+    store.db.update(
+        "insert into project(id,name,owner_id,status) values(?,?,'local','ACTIVE')",
+        project,
+        project);
+    store.db.update(
+        """
+        insert into source_version(id,project_id,version,manifest,digest,parser_version,status)
+        values(?,?,1,'[]','hash','md-1','READY')
+        """,
+        version,
+        project);
+    store.db.update(
+        """
+        insert into source_unit(id,version_id,kind,locator,digest,content)
+        values(?,?,'PRD','{}','hash','AC-01 ready')
+        """,
+        source,
+        version);
+    store.db.update(
+        """
+        insert into job(id,version_id,config,status,updated_at)
+        values(?,?,'{"strategy":"A"}','RUNNING',current_timestamp)
+        """,
+        job,
+        version);
+    var cases = store.mapper.createArrayNode();
+    cases
+        .addObject()
+        .put("sourceId", source)
+        .put("code", "AC-01")
+        .put("title", "preview")
+        .put("action", "upload")
+        .put("expected", "ready")
+        .putArray("routes")
+        .add("POST /files")
+        .add("GET /files/{id}/preview");
+    writer.save(project, version, job, cases, "A");
+    plan = plans.list(project).get(0).id();
+    plans.publish(plan, 1);
+    var env =
+        send(
+            "test-user",
+            "/projects/" + project + "/environments",
+            Map.of(
+                "name",
+                "demo",
+                "kind",
+                "SIM",
+                "secretRef",
+                "none",
+                "policy",
+                Map.of("adapter", "file-demo-v1")),
+            201);
+    input =
+        (ObjectNode)
+            store.read(
+                """
+{"mode":"VERIFY","scope":{"routes":["POST /files","GET /files/{id}/preview"],
+"tenantId":"demo-tenant","accounts":["demo-user"],"samples":["demo-file"]},
+"budget":{"maxRps":1,"concurrency":1,"maxRequests":2,"errorLimit":1,"maxBytes":4096}}
+""");
+    input
+        .put("planId", plan)
+        .put("envId", env.path("id").asText())
+        .put("startsAt", start.toString())
+        .put("expiresAt", start.plusSeconds(60).toString());
+  }
+
+  private void time(long seconds) {
+    when(clock.instant()).thenReturn(start.plusSeconds(seconds));
+  }
+
+  private JsonNode send(String actor, String path, Object body, int expected) throws Exception {
+    var response =
+        mvc.perform(
+                post("/api/v1" + path)
+                    .header("Authorization", "Bearer " + actor)
+                    .header("Idempotency-Key", "once")
+                    .contentType("application/json")
+                    .content(store.json(body)))
+            .andReturn()
+            .getResponse();
+    assertThat(response.getStatus()).isEqualTo(expected);
+    return store.mapper.readTree(response.getContentAsByteArray());
+  }
+
+  private String apply() throws Exception {
+    var approval = send("test-user", "/approvals", input, 201);
+    assertThat(approval.path("status").asText()).isEqualTo("PENDING");
+    return approval.path("id").asText();
+  }
+
+  private RunService.Start approved() throws Exception {
+    String id = apply();
+    var approval = send("test-reviewer", REVIEW.formatted(id), YES, 200);
+    assertThat(approval.path("status").asText()).isEqualTo("APPROVED");
+    return new RunService.Start(plan, id);
+  }
+
+  private String launch() throws Exception {
+    return send("test-user", "/runs", approved(), 202).path("runId").asText();
+  }
+
+  @Test
+  void separateReviewerAndOneDecisionOnly() throws Exception {
+    String id = apply();
+    var denied = send("test-user", REVIEW.formatted(id), YES, 403);
+    assertThat(
+            store.db.queryForList(
+                "select actor_id from audit_event where request_id=? and action='REVIEW_DENIED'",
+                String.class,
+                denied.path("requestId").asText()))
+        .containsExactly("local");
+    assertThat(approvals.get(id).status()).isEqualTo("PENDING");
+    send("test-user", "/runs", new RunService.Start(plan, id), 409);
+    send("test-reviewer", "/approvals", input, 403);
+    send(
+        "test-reviewer", REVIEW.formatted(id), Map.of("decision", "REJECT", "reason", "超出预期"), 200);
+    send("test-reviewer", REVIEW.formatted(id), YES, 409);
+    send("test-user", "/runs", new RunService.Start(plan, id), 409);
+    assertThat(approvals.get(id).status()).isEqualTo("REJECTED");
+  }
+
+  @Test
+  void scopeMustBeExplicitAndComplete() throws Exception {
+    send("test-user", "/approvals", input.deepCopy().put("mode", "LOAD"), 422);
+    var wrong = input.deepCopy();
+    wrong.withObject("/scope").put("tenantId", "other");
+    send("test-user", "/approvals", wrong, 422);
+    for (String route : List.of("GET /files/{id}/preview", "GET /messages", "POST /files")) {
+      wrong = input.deepCopy();
+      wrong.withObject("/scope").putArray("routes").add(route);
+      send("test-user", "/approvals", wrong, 422);
+    }
+    input.withObject("/budget").put("maxRequests", 1.5);
+    send("test-user", "/approvals", input, 422);
+    assertThat(approvals.list(project)).isEmpty();
+  }
+
+  @Test
+  void rejectsWrongTimeWindow() throws Exception {
+    input.put("startsAt", start.plusSeconds(3).toString());
+    var request = approved();
+    send("test-user", "/runs", request, 409);
+    time(60);
+    send("test-user", "/runs", request, 409);
+    assertThat(approvals.get(request.approvalId()).status()).isEqualTo("EXPIRED");
+  }
+
+  @Test
+  void concurrentStartReplaysInitialAckWithoutDoublingBudget() throws Exception {
+    var request = approved();
+    var pool = Executors.newFixedThreadPool(2);
+    var barrier = new CyclicBarrier(2);
+    try {
+      Callable<JsonNode> task =
+          () -> {
+            barrier.await(5, TimeUnit.SECONDS);
+            return send("test-user", "/runs", request, 202);
+          };
+      var first = pool.submit(task);
+      var second = pool.submit(task);
+      var ack = first.get(10, TimeUnit.SECONDS);
+      assertThat(ack).isEqualTo(second.get(10, TimeUnit.SECONDS));
+      assertThat(runs.list(project)).hasSize(1);
+      String id = ack.path("runId").asText();
+      assertThatThrownBy(() -> runs.start("new", request)).isInstanceOf(Fault.class);
+      send("test-user", "/runs", new RunService.Start(plan, "different"), 409);
+      time(1);
+      runs.tick(id);
+      runs.tick(id);
+      assertThat(runs.get(id).usedCount()).isOne();
+      time(2);
+      runs.tick(id);
+      assertThat(runs.get(id).status()).isEqualTo("COMPLETED");
+      assertThat(runs.get(id).usedCount()).isEqualTo(2);
+      assertThat(send("test-user", "/runs", request, 202)).isEqualTo(ack);
+    } finally {
+      pool.shutdownNow();
+    }
+  }
+
+  @Test
+  void repeatedStopPreventsFurtherDispatch() throws Exception {
+    String id = launch();
+    time(1);
+    runs.tick(id);
+    var stopped = send("test-user", "/runs/" + id + "/stop", Map.of("reason", "人工中止"), 202);
+    assertThat(stopped.path("status").asText()).isEqualTo("ABORTED");
+    time(2);
+    runs.tick(id);
+    assertThat(send("test-user", "/runs/" + id + "/stop", Map.of("reason", "再次中止"), 202))
+        .isEqualTo(stopped);
+    assertThat(runs.get(id).usedCount()).isOne();
+  }
+
+  @Test
+  void expiryDuringSimulationStopsSecondStep() throws Exception {
+    input.put("expiresAt", start.plusSeconds(2).toString());
+    String id = launch();
+    time(1);
+    runs.tick(id);
+    time(2);
+    runs.tick(id);
+    assertThat(runs.get(id).status()).isEqualTo("FAILED");
+    assertThat(runs.get(id).usedCount()).isOne();
+  }
+
+  @Test
+  void archivingPlanRevokesSimulation() throws Exception {
+    String id = launch();
+    store.db.update("update plan_version set status='ARCHIVED',active_key=null where id=?", plan);
+    time(1);
+    runs.tick(id);
+    assertThat(runs.get(id).status()).isEqualTo("FAILED");
+    assertThat(runs.get(id).usedCount()).isZero();
+  }
+
+  @Test
+  void cannotUseAnotherProjectsEnvironment() throws Exception {
+    String other = store.id();
+    store.db.update(
+        "insert into project(id,name,owner_id,status) values(?,?,'local','ACTIVE')", other, other);
+    var env =
+        approvals.register(
+            other,
+            new ApprovalService.Environment(
+                "demo", "SIM", Map.of("adapter", "file-demo-v1"), "none"));
+    input.put("envId", env.get("id"));
+    send("test-user", "/approvals", input, 404);
+    assertThat(approvals.list(project)).isEmpty();
+  }
+
+  @Test
+  void expiredLeaseClosesGate() throws Exception {
+    String id = launch();
+    time(15);
+    runs.tick(id);
+    assertThat(runs.get(id).status()).isEqualTo("FAILED");
+    assertThat(runs.get(id).usedCount()).isZero();
+  }
+
+  @Test
+  void stopsBeforeRequestLimit() throws Exception {
+    input.withObject("/budget").put("maxRequests", 1);
+    String id = launch();
+    time(1);
+    runs.tick(id);
+    time(2);
+    runs.tick(id);
+    assertThat(runs.get(id).status()).isEqualTo("FAILED");
+    assertThat(runs.get(id).usedCount()).isOne();
+  }
+
+  @Test
+  void byteLimitBlocksFirstAction() throws Exception {
+    input.withObject("/budget").put("maxBytes", 1);
+    String id = launch();
+    time(1);
+    runs.tick(id);
+    assertThat(runs.get(id).status()).isEqualTo("FAILED");
+    assertThat(runs.get(id).usedCount()).isZero();
+  }
+}

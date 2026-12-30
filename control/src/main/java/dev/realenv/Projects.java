@@ -21,14 +21,23 @@ class Projects {
   private final ProjectService projects;
   private final PlanService plans;
   private final PlanningJobService jobs;
+  private final ApprovalService approvals;
+  private final RunService runs;
   private final ObjectMapper mapper;
 
   Projects(
-      ProjectService projects, PlanService plans, PlanningJobService jobs, ObjectMapper mapper) {
+      ProjectService projects,
+      PlanService plans,
+      PlanningJobService jobs,
+      ObjectMapper mapper,
+      ApprovalService approvals,
+      RunService runs) {
     this.projects = projects;
     this.plans = plans;
     this.jobs = jobs;
     this.mapper = mapper;
+    this.approvals = approvals;
+    this.runs = runs;
   }
 
   @GetMapping
@@ -49,7 +58,10 @@ class Projects {
           case "SOURCE" -> projects.sources(project);
           case "JOB" -> jobs.list(project);
           case "PLAN" -> plans.list(project);
-          default -> throw Fault.bad("首版支持 SOURCE、JOB 和 PLAN");
+          case "ENV" -> approvals.environments(project);
+          case "APPROVAL" -> approvals.list(project);
+          case "RUN" -> runs.list(project);
+          default -> throw Fault.bad("不支持的资源类型");
         };
     return Map.of("items", items);
   }

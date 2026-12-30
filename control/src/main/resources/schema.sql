@@ -155,3 +155,92 @@ CREATE TABLE IF NOT EXISTS `idempotency` (
   UNIQUE (`project_id`, `actor_id`, `operation_key`, `request_key`),
   FOREIGN KEY (`project_id`) REFERENCES `project` (`id`) ON DELETE RESTRICT
 );
+-- Local simulation. Re-running this additive migration preserves planning data.
+CREATE TABLE IF NOT EXISTS `environment` (
+  `id` VARCHAR(40) NOT NULL,
+  `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  `project_id` VARCHAR(40) NOT NULL,
+  `name` VARCHAR(160) NOT NULL,
+  `kind` VARCHAR(64) NOT NULL,
+  `policy` VARCHAR(4000000) NOT NULL,
+  `secret_ref` VARCHAR(160) NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE (`project_id`, `name`),
+  FOREIGN KEY (`project_id`) REFERENCES `project` (`id`) ON DELETE RESTRICT
+);
+CREATE TABLE IF NOT EXISTS `approval` (
+  `id` VARCHAR(40) NOT NULL,
+  `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  `plan_id` VARCHAR(40) NOT NULL,
+  `env_id` VARCHAR(40) NOT NULL,
+  `mode` VARCHAR(64) NOT NULL,
+  `scope` VARCHAR(4000000) NOT NULL,
+  `budget` VARCHAR(4000000) NOT NULL,
+  `starts_at` DATETIME(3) NOT NULL,
+  `expires_at` DATETIME(3) NOT NULL,
+  `applicant_id` VARCHAR(40) NOT NULL,
+  `reviewer_id` VARCHAR(40) NULL,
+  `status` VARCHAR(64) NOT NULL,
+  `reason` TEXT NULL,
+  PRIMARY KEY (`id`),
+  CHECK (expires_at > starts_at),
+  CHECK (reviewer_id IS NULL OR reviewer_id <> applicant_id),
+  FOREIGN KEY (`plan_id`) REFERENCES `plan_version` (`id`) ON DELETE RESTRICT,
+  FOREIGN KEY (`env_id`) REFERENCES `environment` (`id`) ON DELETE RESTRICT
+);
+CREATE TABLE IF NOT EXISTS `test_run` (
+  `id` VARCHAR(40) NOT NULL,
+  `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  `approval_id` VARCHAR(40) NOT NULL,
+  `plan_id` VARCHAR(40) NOT NULL,
+  `status` VARCHAR(64) NOT NULL,
+  `snapshot` VARCHAR(4000000) NOT NULL,
+  `revision` INT NOT NULL,
+  `lease_epoch` INT NOT NULL,
+  `lease_until` DATETIME(3) NULL,
+  `stopped_at` DATETIME(3) NULL,
+  `ended_at` DATETIME(3) NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE (`approval_id`),
+  FOREIGN KEY (`approval_id`) REFERENCES `approval` (`id`) ON DELETE RESTRICT,
+  FOREIGN KEY (`plan_id`) REFERENCES `plan_version` (`id`) ON DELETE RESTRICT
+);
+CREATE TABLE IF NOT EXISTS `run_scope` (
+  `id` VARCHAR(40) NOT NULL,
+  `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  `run_id` VARCHAR(40) NOT NULL,
+  `case_id` VARCHAR(40) NOT NULL,
+  `decision` VARCHAR(64) NOT NULL,
+  `reason` VARCHAR(64) NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE (`run_id`, `case_id`),
+  FOREIGN KEY (`run_id`) REFERENCES `test_run` (`id`) ON DELETE RESTRICT,
+  FOREIGN KEY (`case_id`) REFERENCES `test_case` (`id`) ON DELETE RESTRICT
+);
+CREATE TABLE IF NOT EXISTS `run_budget` (
+  `id` VARCHAR(40) NOT NULL,
+  `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  `run_id` VARCHAR(40) NOT NULL,
+  `route_key` VARCHAR(64) NOT NULL,
+  `used_count` BIGINT NOT NULL,
+  `used_bytes` BIGINT NOT NULL,
+  `inflight` INT NOT NULL,
+  `window_at` DATETIME(3) NOT NULL,
+  `window_count` INT NOT NULL,
+  `closed` BOOLEAN NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE (`run_id`, `route_key`),
+  FOREIGN KEY (`run_id`) REFERENCES `test_run` (`id`) ON DELETE RESTRICT
+);
+CREATE TABLE IF NOT EXISTS `audit_event` (
+  `id` VARCHAR(40) NOT NULL,
+  `created_at` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  `project_id` VARCHAR(40) NOT NULL,
+  `actor_id` VARCHAR(40) NOT NULL,
+  `action` VARCHAR(64) NOT NULL,
+  `resource_id` VARCHAR(40) NOT NULL,
+  `request_id` VARCHAR(40) NOT NULL,
+  `detail` VARCHAR(4000000) NOT NULL,
+  PRIMARY KEY (`id`),
+  FOREIGN KEY (`project_id`) REFERENCES `project` (`id`) ON DELETE RESTRICT
+);
