@@ -6,6 +6,8 @@ import math
 from dataclasses import dataclass
 from xml.etree import ElementTree as ET
 
+from lab_target import expand, header_names
+
 UPLOAD = "POST /files"
 PREVIEW = "GET /files/{id}/preview"
 DOWNLOAD = "GET /files/{id}/download"
@@ -81,13 +83,28 @@ def prop(parent, key, value):
     )
 
 
-def compile_jmx(samples):
+def compile_jmx(samples, target=None):
     root = ET.Element("jmeterTestPlan", version="1.2", properties="5.0", jmeter="5.6.3")
     plan, tree = node(ET.SubElement(root, "hashTree"), "TestPlan", "TestPlanGui", "Local lab")
     args = ET.SubElement(
         plan, "elementProp", name="TestPlan.user_defined_variables", elementType="Arguments"
     )
     ET.SubElement(args, "collectionProp", name="Arguments.arguments")
+    if target:
+        # Keep admission and cancellation in the loopback gateway, even for configured targets.
+        destination = (
+            "fixture"
+            if target["protocol"] == "fixture"
+            else f"{target['protocol']}://{target['address']}:{target['port']}"
+            + expand(target["basePath"], target["variables"])
+        )
+        prop(plan, "TestPlan.comments", "Gateway destination: " + destination)
+        manager, _ = node(tree, "HeaderManager", "HeaderPanel", "Project environment")
+        values = ET.SubElement(manager, "collectionProp", name="HeaderManager.headers")
+        for i, name in enumerate(header_names(target)):
+            item = ET.SubElement(values, "elementProp", name="", elementType="Header")
+            prop(item, "Header.name", name)
+            prop(item, "Header.value", "${__P(header" + str(i) + ",)}")
     for lane in sorted({s.lane for s in samples}):
         group, items = node(tree, "ThreadGroup", "ThreadGroupGui", f"lane-{lane}")
         prop(group, "ThreadGroup.on_sample_error", "continue")

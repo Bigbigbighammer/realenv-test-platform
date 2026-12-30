@@ -40,19 +40,29 @@ def exercise(page, automatic=False):
     dialog.locator(".primary").click()
     expect(page.locator(".grid.row")).to_have_count(3, timeout=15000)
     expect(stage("生成测试计划")).to_have_attribute("aria-pressed", "true")
+    expect(page.locator(".board").get_by_role("button", name="执行第")).to_have_count(0)
     if automatic:
         button("环境配置").click()
-        page.get_by_placeholder("例如：回归测试环境").fill("流程验证环境")
         button("新增环境").click()
+        page.get_by_placeholder("例如：回归测试环境").fill("流程验证环境")
+        button("保存环境").click()
+        button("连接测试").click()
+        expect(page.get_by_role("status").filter(has_text="连接成功")).to_be_visible()
         button("设为默认").click()
         expect(page.get_by_text("默认执行环境", exact=True)).to_be_visible()
         button("返回工作台").click()
         for index in (1, 2, 3):
+            stage("执行测试").click()
             button(f"执行第 {index} 阶段").click()
+            expect(page.locator(".activity")).to_be_visible(timeout=10000)
             expect(page.locator(".report h3")).to_contain_text(
                 f"第 {index} 阶段", timeout=60000
             )
             expect(page.locator(".report .PASS")).to_have_count(1)
+            expect(page.locator(".report .charts .bar-row")).to_have_count(
+                2 if index == 3 else 1
+            )
+            page.get_by_label("图表指标").select_option("throughput")
             with page.expect_download() as file:
                 button("导出阶段报告").click()
             evidence = json.loads(file.value.path().read_text(encoding="utf-8"))
@@ -69,6 +79,8 @@ def exercise(page, automatic=False):
             len(json.loads(file.value.path().read_text(encoding="utf-8"))["parts"]) == 3
         )
         page.reload()
+        expect(page.locator(".board")).to_contain_text("阶段安排")
+        stage("执行测试").click()
         expect(page.locator(".board")).to_contain_text("3 / 3")
         return
     stage("解析需求").click()
@@ -80,11 +92,14 @@ def exercise(page, automatic=False):
     page.get_by_placeholder("填写复核理由").fill("合成样例暂缺处置依据")
     button("暂缓此项").click()
     button("环境配置").click()
-    page.get_by_placeholder("例如：回归测试环境").fill("手动演练环境")
     button("新增环境").click()
+    page.get_by_placeholder("例如：回归测试环境").fill("手动演练环境")
+    button("保存环境").click()
     expect(button("设为默认")).to_be_visible()
     button("返回工作台").click()
     button("发布计划").click()
+    expect(page.locator(".heading .ACTIVE")).to_be_visible()
+    stage("执行测试").click()
     page.get_by_role("button", name="手动申请与历史批次").click()
     page.get_by_label("执行引擎").select_option("jmeter-local-v1")
     expect(page.locator(".choice input")).to_have_count(3)
@@ -152,7 +167,9 @@ def exercise(page, automatic=False):
     phases = json.loads(plan.value.path().read_text(encoding="utf-8"))["phases"]
     assert len(phases["loadDraft"]["stages"]) == 3
     assert sum(item["functional"] for item in phases["cases"]) == 2
-    button("申请性能测试").click()
+    stage("执行测试").click()
+    page.get_by_role("button", name="手动申请与历史批次").click()
+    button("性能测试").click()
     execute(2, "LOAD")
     with page.expect_download() as stage_report:
         button("导出阶段报告").click()

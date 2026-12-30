@@ -12,6 +12,7 @@ from documents import Index, index
 from domain import PlanningError, Work
 from generation import baseline, generate
 from jmeter_plan import compile_jmx, mapping, schedule
+from lab_target import probe
 from provider import Provider
 
 app = FastAPI(title="RealEnv planning service", docs_url=None, redoc_url=None)
@@ -54,6 +55,12 @@ def authorize(authorization: str):
         raise HTTPException(401, "UNAUTHORIZED")
 
 
+@app.post("/internal/v1/environment-check")
+def environment_check(target: dict, authorization: str = Header(default="")):
+    authorize(authorization)
+    return probe(target)
+
+
 @app.post("/internal/v1/jmeter-preview")
 def preview(steps: list[dict], authorization: str = Header(default="")):
     authorize(authorization)
@@ -64,7 +71,12 @@ def preview(steps: list[dict], authorization: str = Header(default="")):
         if load and sum(s["targetRps"] * s["durationSeconds"] for s in load["stages"]) > 120:
             raise ValueError
         samples = schedule(steps)
-        return {"jmx": compile_jmx(samples), "mapping": mapping(samples)}
+        return {
+            "jmx": compile_jmx(
+                samples, steps[0]["authorization"].get("scope", {}).get("target")
+            ),
+            "mapping": mapping(samples),
+        }
     except (ValueError, TypeError, IndexError, KeyError):
         raise HTTPException(422, "INVALID_SCRIPT") from None
 

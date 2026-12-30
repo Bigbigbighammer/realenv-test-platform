@@ -46,7 +46,8 @@ final class SimulationPolicy {
               .flatMap(s -> s.routes().stream())
               .distinct()
               .toList();
-      return new Scope(routes, IDENTITY.accounts(), IDENTITY.tenantId(), IDENTITY.samples(), this);
+      return new Scope(
+          routes, IDENTITY.accounts(), IDENTITY.tenantId(), IDENTITY.samples(), this, null);
     }
   }
 
@@ -57,9 +58,14 @@ final class SimulationPolicy {
       List<String> accounts,
       String tenantId,
       List<String> samples,
-      LocalStage localStage) {
+      LocalStage localStage,
+      TargetService.Target target) {
+    Scope withTarget(TargetService.Target config) {
+      return new Scope(routes, accounts, tenantId, samples, localStage, config);
+    }
+
     Scope(List<String> routes, List<String> accounts, String tenantId, List<String> samples) {
-      this(routes, accounts, tenantId, samples, null);
+      this(routes, accounts, tenantId, samples, null, null);
     }
   }
 

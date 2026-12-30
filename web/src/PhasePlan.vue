@@ -1,12 +1,12 @@
 <script setup>
 import { computed, ref } from 'vue'
-import { ListChecks, Activity, ArrowRight } from 'lucide-vue-next'
+import { ListChecks, Activity } from 'lucide-vue-next'
 import { casesFor, modes, requestCount, stageConfig } from './phases.js'
 import ScriptMap from './ScriptMap.vue'
 import StageEditor from './StageEditor.vue'
 const props = defineProps({ plan: Object, catalog: Object })
 const stages = defineModel('stages', { required: true })
-const emit = defineEmits(['execute', 'inspect'])
+const emit = defineEmits(['inspect'])
 const mode = ref('VERIFY')
 const entries = computed(() => casesFor(props.catalog, mode.value))
 const details = computed(() => new Map(props.plan.cases.map((c) => [c.id, c])))
@@ -76,17 +76,8 @@ const preview = computed(() => {
             mode === 'VERIFY'
               ? '此处预览全部功能用例，按阶段执行请使用上方分组。'
               : '仅单步只读用例，预览按等权分配。'
-          }}脚本仅供本机隔离环境使用。
+          }}执行时将绑定所选环境。
         </span>
-        <button
-          class="primary"
-          v-if="plan.status === 'ACTIVE'"
-          :disabled="!preview.spec"
-          @click="emit('execute', mode)"
-        >
-          申请{{ modes[mode] }}
-          <ArrowRight />
-        </button>
       </div>
       <p v-if="preview.error" class="orange">{{ preview.error }}</p>
       <ScriptMap

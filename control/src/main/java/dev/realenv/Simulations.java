@@ -10,9 +10,18 @@ import org.springframework.web.bind.annotation.*;
 class Simulations {
   private final ApprovalService approvals;
   private final RunService runs;
+  private final TargetService targets;
+  private final ScriptService scripts;
   private final ObjectMapper inputs;
 
-  Simulations(ApprovalService approvals, RunService runs, ObjectMapper mapper) {
+  Simulations(
+      ApprovalService approvals,
+      RunService runs,
+      ObjectMapper mapper,
+      TargetService targets,
+      ScriptService scripts) {
+    this.targets = targets;
+    this.scripts = scripts;
     this.approvals = approvals;
     this.runs = runs;
     inputs =
@@ -41,6 +50,27 @@ class Simulations {
   @ResponseStatus(HttpStatus.NO_CONTENT)
   void chooseLab(@PathVariable String project, @PathVariable String id) {
     approvals.chooseLab(project, id);
+  }
+
+  @PostMapping("/projects/{project}/targets")
+  Object add(@PathVariable String project, @RequestBody JsonNode body) {
+    return targets.save(project, null, parse(body, TargetService.Target.class));
+  }
+
+  @PostMapping("/projects/{project}/environments/{id}/edit")
+  Object edit(@PathVariable String project, @PathVariable String id, @RequestBody JsonNode body) {
+    return targets.save(project, id, parse(body, TargetService.Target.class));
+  }
+
+  @PostMapping("/projects/{project}/environments/{id}/delete")
+  @ResponseStatus(HttpStatus.NO_CONTENT)
+  void remove(@PathVariable String project, @PathVariable String id, @RequestParam int revision) {
+    targets.remove(project, id, revision);
+  }
+
+  @PostMapping("/projects/{project}/environments/{id}/test")
+  JsonNode test(@PathVariable String project, @PathVariable String id) {
+    return scripts.probe(project, id);
   }
 
   @PostMapping("/approvals")

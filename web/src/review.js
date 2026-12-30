@@ -32,6 +32,7 @@ export function comparable(current, other) {
     return false
   const normalize = (a) =>
     JSON.stringify([
+      a.scope.target?.revision ?? 0,
       [...a.scope.routes].sort(),
       a.scope.tenantId,
       a.scope.accounts,

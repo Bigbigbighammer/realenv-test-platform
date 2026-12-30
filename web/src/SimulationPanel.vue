@@ -3,7 +3,7 @@ import { sameSchedule } from './phases.js'
 import { usePhaseReports } from './usePhaseReports.js'
 import { casesFor, stageConfig, modes, requestCount } from './phases.js'
 import ScriptMap from './ScriptMap.vue'
-import StageEditor from './StageEditor.vue'
+import RunActivity from './RunActivity.vue'
 import FinalReport from './FinalReport.vue'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ChevronDown, ShieldCheck } from 'lucide-vue-next'
@@ -24,6 +24,7 @@ const props = defineProps({
   stage: Number,
   groups: Array,
   environments: Array,
+  executionEnv: Object,
   catalog: Object,
   plan: { type: Object, required: true },
   project: { type: String, required: true },
@@ -37,14 +38,9 @@ const engine = ref('jmeter-local-v1')
 const lab = computed(() => engine.value === 'jmeter-local-v1')
 const environment = computed(
   () =>
-    environments.value.find((e) => e.defaultLab && e.adapter === engine.value) ||
-    environments.value.find((e) => e.adapter === engine.value),
+    (lab.value && props.executionEnv) || environments.value.find((e) => e.adapter === engine.value),
 )
-const realBatch = computed(() =>
-  environments.value.some(
-    (e) => e.id === approval.value?.snapshot.envId && e.adapter === 'jmeter-local-v1',
-  ),
-)
+const realBatch = computed(() => approval.value?.jmeter)
 const sample = ref('demo-file')
 const loadTest = ref(false)
 
@@ -79,13 +75,7 @@ const reportRuns = computed(() =>
     (item) =>
       item.planId === props.plan.id &&
       item.status !== 'RUNNING' &&
-      approvals.value.some(
-        (a) =>
-          a.id === item.approvalId &&
-          environments.value.some(
-            (e) => e.id === a.snapshot.envId && e.adapter === 'jmeter-local-v1',
-          ),
-      ),
+      approvals.value.some((a) => a.id === item.approvalId && a.jmeter),
   ),
 )
 const reportRun = computed(
@@ -107,7 +97,7 @@ function viewReport() {
   emit('report')
 }
 const batches = computed(() => {
-  const env = environments.value.find((e) => e.defaultLab)
+  const env = props.executionEnv
   const result = {}
   for (const r of history.value) {
     const s = approvals.value.find((a) => a.id === r.approvalId)?.snapshot
@@ -115,6 +105,7 @@ const batches = computed(() => {
     if (
       local &&
       s.envId === env?.id &&
+      s.scope.target?.revision === env?.target?.revision &&
       sameSchedule(local, { revision: props.plan.revision, groups: props.groups })
     )
       result[local.index] ??= r
@@ -132,7 +123,8 @@ watch([run, approval, reportRuns, state, batches, busy], () => {
       complete:
         state.value.final &&
         (!scope.value?.scope.localStage ||
-          (scope.value.envId === environments.value.find((e) => e.defaultLab)?.id &&
+          (scope.value.envId === props.executionEnv?.id &&
+            scope.value.scope.target?.revision === props.executionEnv?.target?.revision &&
             sameSchedule(scope.value.scope.localStage, {
               revision: props.plan.revision,
               groups: props.groups,
@@ -188,7 +180,7 @@ function startLocal(spec) {
     await refresh()
   })
 }
-defineExpose({ chooseMode, startLocal, showStage })
+defineExpose({ startLocal, showStage })
 const options = computed(() => {
   if (!environment.value) return []
   const used = new Set(scenarios.value.flatMap((c) => c.steps))
@@ -283,6 +275,7 @@ const selectedConfig = computed(() => {
     return {
       mode: loadTest.value ? 'LOAD' : 'VERIFY',
       routes: routes.value,
+      envId: environment.value?.id,
       ...(loadTest.value ? { load: loadProfile() } : {}),
     }
   } catch (e) {
@@ -397,12 +390,27 @@ async function stop() {
   </section>
   <section v-else class="simulation">
     <p v-if="error" role="alert" class="error">{{ error }}</p>
-    <div v-if="approval?.snapshot.scope.localStage && run" class="local-summary">
+    <div
+      v-if="
+        approval?.snapshot.scope.localStage &&
+        run &&
+        (run.status === 'RUNNING' ||
+          (approval.snapshot.envId === executionEnv?.id &&
+            approval.snapshot.scope.target?.revision === executionEnv?.target?.revision))
+      "
+      class="local-summary"
+    >
       <strong>
         第 {{ approval.snapshot.scope.localStage.index + 1 }} 阶段 · {{ labels[run.status] }}
       </strong>
-      <p>JMeter · 已执行 {{ run.usedCount }} / {{ plannedCount }} 次请求</p>
-      <progress :max="plannedCount" :value="run.usedCount" />
+      <RunActivity
+        v-if="counters"
+        :progress="counters"
+        :run="run"
+        :plan="plan"
+        :approval="approval.snapshot"
+        :total="plannedCount"
+      />
       <button v-if="run.status === 'RUNNING'" @click="stopLocal" :disabled="busy">
         停止本阶段
       </button>
@@ -420,7 +428,7 @@ async function stop() {
         <option value="jmeter-local-v1">JMeter 本机隔离样例</option>
       </select>
       <p v-if="!lab">只记录模拟动作和预算，不发送网络请求。模拟完成不代表业务测试通过。</p>
-      <p v-else>仅访问临时回环服务。请确认已配置 JMETER_HOME 并启动执行器。</p>
+      <p v-else>使用所选环境，执行范围和预算以本次申请为准。</p>
 
       <div class="columns">
         <div v-if="active">
@@ -448,7 +456,9 @@ async function stop() {
                   {{ name }}
                 </button>
               </div>
-              <StageEditor v-if="loadTest" v-model="stages" :limits="environment.limit" />
+              <p v-if="loadTest">
+                采用计划中的 {{ stages.length }} 段负载 · {{ requestCount(stages) }} 次请求
+              </p>
             </div>
             <form id="apply-budget" v-if="options.length" @submit.prevent="perform(apply)">
               <template v-if="loadTest">
@@ -544,6 +554,7 @@ async function stop() {
                 :plan="plan"
                 :config="{
                   mode: approval.snapshot.mode,
+                  envId: approval.snapshot.envId,
                   routes: approval.snapshot.scope.routes,
                   load: approval.snapshot.load,
                 }"
@@ -557,26 +568,22 @@ async function stop() {
                 剩余 {{ Math.max(0, approval.snapshot.budget.maxRequests - run.usedCount) }} 次 ·
                 在途 {{ run.inflight }} / {{ approval.snapshot.budget.concurrency }}
               </p>
-              <template v-if="realBatch">
-                <p>请求进度 · {{ run.usedCount }} / {{ plannedCount }}</p>
-                <progress :value="run.usedCount" :max="plannedCount" />
-              </template>
-              <p v-if="counters">
-                错误 {{ counters.errors }} / {{ approval.snapshot.budget.errorLimit }} · 已用
-                {{ counters.bytes }} 字节 ·
-                {{
-                  counters.cleaned
-                    ? '已清理'
-                    : run.status === 'RUNNING'
-                      ? '执行中'
-                      : '清理未确认，请核查'
-                }}
+              <RunActivity
+                v-if="counters && !approval.snapshot.scope.localStage"
+                :progress="counters"
+                :run="run"
+                :plan="plan"
+                :approval="approval.snapshot"
+                :total="plannedCount"
+              />
+              <p v-if="counters?.cleanup?.gatewayOnly">
+                已清理网关临时数据，请另行核对目标服务数据。
               </p>
-              <p v-if="counters?.cleanup">
+              <p v-else-if="counters?.cleanup">
                 样例文件 · 创建 {{ counters.cleanup.created }} · 清理
                 {{ counters.cleanup.removed }} · 残留 {{ counters.cleanup.remaining }}
               </p>
-              <p v-if="run.reason">{{ run.reason }}</p>
+              <p v-if="!counters && run.reason">{{ run.reason }}</p>
             </div>
             <form v-if="run?.status === 'RUNNING'" @submit.prevent="perform(stop)" class="actions">
               <input

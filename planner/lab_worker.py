@@ -24,6 +24,7 @@ from jmeter_plan import (
     schedule,
     verdicts,
 )
+from lab_target import ConfigurationError, forward, header_properties, resolve
 
 ROOT = Path(__file__).resolve().parents[1]
 MONITOR = ROOT / ".local" / "lab-monitor.json"
@@ -128,6 +129,8 @@ class Fixture:
         self.steps = steps
         self.samples = schedule(steps)
         self.auth = steps[0]["authorization"]
+        self.target = self.auth["scope"].get("target") or {}
+        self.base, self.headers = resolve(self.target)
         self.variant = self.auth["scope"]["samples"][0]
         self.session = secrets.token_hex(16)
         self.stop = stop
@@ -172,6 +175,9 @@ class Fixture:
         _, session, number, path = handler.path.split("/", 3)
         if not secrets.compare_digest(self.session, session) or not number.isdigit():
             return 404, {}
+        if any(handler.headers.get(name) != value for name, value in self.headers.items()):
+            self.halted = True
+            return 400, {}
         index = int(number)
         sample = self.samples[index]
         target = sample.route.replace("{id}", self.files.get(sample.case, "demo-file"))
@@ -221,7 +227,11 @@ class Fixture:
             if not allowance(self.auth["budget"]["maxRps"]) or self.stop.is_set():
                 self.halted = True
                 return 503, {}
-            if sample.route == UPLOAD:
+            if self.base:
+                code, body = forward(self.base, self.headers, handler.command, path)
+                if sample.route == UPLOAD and code == 200:
+                    self.files[sample.case] = body["data"]["id"]
+            elif sample.route == UPLOAD:
                 file_id = secrets.token_hex(8)
                 self.files[sample.case] = file_id
                 self.browser.uploads[sample.case] = (time.monotonic(), file_id)
@@ -256,17 +266,20 @@ class Fixture:
             ).raise_for_status()
 
     def execute(self):
-        self.browser.start()
+        if not self.base:
+            self.browser.start()
         with (
             tempfile.TemporaryDirectory() as location,
             ThreadingHTTPServer(("127.0.0.1", 0), self.handler()) as server,
         ):
             server.daemon_threads = False
             folder = Path(location)
-            xml = compile_jmx(self.samples)
+            xml = compile_jmx(self.samples, self.target)
             (folder / "run.jmx").write_text(xml, encoding="utf8")
             (folder / "run.properties").write_text(
-                f"session={self.session}\nport={server.server_port}\n", encoding="ascii"
+                f"session={self.session}\nport={server.server_port}\n"
+                + header_properties(self.target, self.headers),
+                encoding="ascii",
             )
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
@@ -283,6 +296,7 @@ class Fixture:
                 created = len(self.files)
                 self.files.clear()
                 cleanup = {
+                    "gatewayOnly": bool(self.base),
                     "created": created,
                     "removed": created - len(self.files),
                     "remaining": len(self.files),
@@ -297,7 +311,10 @@ class Fixture:
                     "cleanup": cleanup,
                 }
             raw = (folder / "run.jtl").read_text(encoding="utf-8-sig")
-            if self.session in raw:
+            if self.session in raw or any(
+                self.headers.get(k) and self.headers[k] in raw
+                for k in ("Authorization", "X-API-Key")
+            ):
                 raise ValueError("Unexpected session in raw evidence")
             summary, rows = measurements(raw)
             results = verdicts(self.steps, self.samples, rows, self.browser.observed)
@@ -381,6 +398,8 @@ def process(client, run):
     thread.start()
     try:
         data = Fixture(client, run, worker, work["steps"], stop).execute()
+    except ConfigurationError as exc:
+        data = {"complete": False, "reason": str(exc)}
     except Exception as exc:
         print("JMeter worker failed:", type(exc).__name__, flush=True)
         data = {"complete": False, "reason": "执行器中断，请检查 JMeter、隔离监控与采样文件"}

@@ -157,6 +157,42 @@ class SimulationFlowTest {
   }
 
   @Test
+  void editedEnvironmentIsPinnedAndRetiredWithoutLosingHistory() throws Exception {
+    var prefix = "/projects/" + project + "/";
+    var target =
+        (ObjectNode)
+            store.read(
+                """
+{"name":"local","revision":0,"protocol":"http","address":"127.0.0.1","port":19091,"basePath":"/api","headers":{"X-Test":"${TEAM}"},"variables":{"TEAM":"demo"},"auth":"bearer","credential":"REALENV_AUTH_TEST"}
+""");
+    send("test-user", prefix + "targets", target.deepCopy().put("port", 65536), 422);
+    send("test-user", prefix + "targets", target.deepCopy().put("credential", "invalid"), 422);
+    var id = send("test-user", prefix + "targets", target, 200).path("id").asText();
+    var path = prefix + "environments/" + id;
+    target.put("revision", 1).put("port", 19092);
+    send("test-user", path + "/edit", target, 200);
+    send("test-user", path + "/edit", target, 409);
+    var detail = plans.detail(plan);
+    var stage =
+        new SimulationPolicy.LocalStage(
+            detail.revision(), List.of(List.of(detail.cases().get(0).path("id").asText())), 0);
+    var ack =
+        send(
+            "test-user",
+            "/local-stages",
+            new RunService.StageStart(plan, "VERIFY", stage, null, id, 2),
+            202);
+    var run = ack.path("runId").asText();
+    var snapshot = approvals.get(ack.path("approvalId").asText()).snapshot();
+    assertThat(snapshot.scope().target().port()).isEqualTo(19092);
+    send("test-user", path + "/delete?revision=2", Map.of(), 409);
+    runs.stop(run, new RunService.Stop("done"));
+    send("test-user", path + "/delete?revision=2", Map.of(), 204);
+    assertThat(approvals.environments(project)).hasSize(1);
+    assertThat(approvals.list(project).get(0).snapshot()).isEqualTo(snapshot);
+  }
+
+  @Test
   void onlyProjectLoopbackCanBeDefault() {
     assertThatThrownBy(() -> approvals.chooseLab(project, input.path("envId").asText()))
         .isInstanceOf(Fault.class);

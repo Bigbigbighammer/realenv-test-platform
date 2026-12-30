@@ -15,7 +15,7 @@ import org.springframework.transaction.annotation.Transactional;
 class ApprovalService {
   record Environment(String name, String kind, Map<String, String> policy, String secretRef) {}
 
-  record Approval(String id, String status, Request snapshot) {}
+  record Approval(String id, String status, Request snapshot, boolean jmeter) {}
 
   record Decision(String decision, String reason) {}
 
@@ -24,8 +24,11 @@ class ApprovalService {
   private final Clock clock;
 
   private final ProjectService projects;
+  private final TargetService targets;
 
-  ApprovalService(Store store, PlanService plans, Clock clock, ProjectService projects) {
+  ApprovalService(
+      Store store, PlanService plans, Clock clock, ProjectService projects, TargetService targets) {
+    this.targets = targets;
     this.projects = projects;
     this.store = store;
     this.plans = plans;
@@ -78,7 +81,8 @@ class ApprovalService {
             id);
     var policy = store.read(env.get("policy"));
     String adapter = policy.path("adapter").asText();
-    if (policy.size() != 1 || !allowed(Map.of("adapter", adapter))) throw Fault.conflict("隔离环境不可用");
+    if (policy.size() != (policy.has("target") ? 2 : 1) || !allowed(Map.of("adapter", adapter)))
+      throw Fault.conflict("隔离环境不可用");
     return adapter;
   }
 
@@ -129,6 +133,8 @@ class ApprovalService {
                   "SIM",
                   "adapter",
                   adapter,
+                  "target",
+                  store.read(row.get("policy")).path("target"),
                   "actions",
                   ACTIONS,
                   "identity",
@@ -150,18 +156,21 @@ class ApprovalService {
 
   @Transactional
   Approval apply(Request request) {
-    if (request.scope() != null && request.scope().localStage() != null)
+    if (request.scope() != null
+        && (request.scope().localStage() != null || request.scope().target() != null))
       throw Fault.bad("普通申请不接受本机阶段");
+    store.lockProject(plans.projectOf(request.planId()));
     plans.lockActive(request.planId());
     return save(request);
   }
 
-  Approval localStage(String planId, LocalStage stage, String mode, Load load) {
+  Approval localStage(
+      String planId, LocalStage stage, String mode, Load load, String selected, Integer revision) {
     if (stage == null) throw Fault.bad("请选择阶段");
     plans.lockLocalStage(planId, stage.revision());
     var project = plans.projectOf(planId);
     var scope = stage.scope(plans.detail(planId), mode);
-    var env = defaultLab(project);
+    var env = selected == null ? defaultLab(project) : selected;
     if (env == null) {
       env =
           register(project, new Environment("本机自动演练", "SIM", Map.of("adapter", LAB), "none"))
@@ -169,6 +178,9 @@ class ApprovalService {
       chooseLab(project, env);
     }
     if (!LAB.equals(adapter(project, env))) throw Fault.conflict("请重新选择隔离环境");
+    var target = targets.get(project, env);
+    if (revision != null && revision != (target == null ? 0 : target.revision()))
+      throw Fault.conflict("环境已更新，请刷新后执行");
     var now = clock.instant();
     var approval =
         save(new Request(planId, env, mode, scope, LAB_LIMIT, now, now.plusSeconds(600), load));
@@ -200,7 +212,7 @@ values(?,?,?,?,?,?,?,?,'local','PENDING')
         request.planId(),
         request.envId(),
         request.mode(),
-        store.json(request.scope()),
+        store.json(request.scope().withTarget(targets.get(project, request.envId()))),
         store.json(request.budget()),
         LocalDateTime.ofInstant(start, ZoneOffset.UTC),
         LocalDateTime.ofInstant(end, ZoneOffset.UTC));
@@ -262,14 +274,14 @@ values(?,?,?,?,?,?,?,?,'local','PENDING')
     String status = r.getString("status");
     if (!"REJECTED".equals(status) && !clock.instant().isBefore(snapshot.expiresAt()))
       status = "EXPIRED";
-    return new Approval(r.getString("id"), status, snapshot);
+    return new Approval(r.getString("id"), status, snapshot, r.getString("load_spec") != null);
   }
 
   List<Approval> list(String project) {
     return store.db.query(
         """
 select a.*,(select load_spec from lab_approval where approval_id=a.id) as load_spec from approval a join environment e on e.id=a.env_id
-where e.project_id=? and e.kind='SIM' and e.secret_ref='none'
+where e.project_id=? and e.kind in ('SIM','RETIRED') and e.secret_ref='none'
 order by a.created_at desc,a.id
 """,
         this::mapApproval,
@@ -325,6 +337,8 @@ order by a.created_at desc,a.id
 
   private void checkAdapter(String project, String id, Request request) {
     boolean lab = lab(id);
+    if (!Objects.equals(request.scope().target(), targets.get(project, request.envId())))
+      throw Fault.conflict("环境配置已更新，请重新申请");
     if (lab != LAB.equals(adapter(project, request.envId()))) throw Fault.conflict("执行环境发生变化");
     validate(request, lab);
   }

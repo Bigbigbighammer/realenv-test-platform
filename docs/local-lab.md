@@ -1,6 +1,6 @@
 # PostgreSQL 与本机隔离验证
 
-本地工作台仅绑定回环地址。执行器只接受文件样例目录，不接受目标地址、上传的 JMX、任意脚本或生产凭据。正式实验另需环境授权、独立审核与原始证据复核。
+本地工作台仅绑定回环地址。执行器只接受文件样例动作目录，默认采用内置样例。自定义服务须由启动者显式授权。不接受上传的 JMX、任意脚本或生产凭据。正式实验另需环境授权、独立审核与原始证据复核。
 
 ## 数据库和备份
 
@@ -27,7 +27,7 @@
 ## 执行和审批
 
 - 完成 README 的安装步骤，准备 JMeter 5.6.3 和 Chrome。启动前设置 JMETER_HOME 为含 bin/ApacheJMeter.jar 的安装目录，或把路径写入 `.local/jmeter-home`。未配置时不会启动执行器。可用 REALENV_BROWSER 指定 Playwright 浏览器通道。
-- 工作台发布文件服务示例后展开执行预检，选择已在环境配置页登记的 JMeter 本机隔离样例。默认只选独立只读用例，验证预览时须同时选上传和预览。提交后审核人用 `python tools/review.py <审批编号>` 核对引擎、租户、动作、参数、预算与时窗，批准后刷新并启动。单次审批只允许一个批次。浏览器与审核终端共享同一系统账号时，只能用于流程演练。
+- 工作台发布文件服务示例后到「执行测试」展开手动申请与历史批次，选择已在环境配置页登记的 JMeter 本机隔离样例。默认只选独立只读用例，验证预览时须同时选上传和预览。提交后审核人用 `python tools/review.py <审批编号>` 核对引擎、租户、动作、参数、预算与时窗，批准后刷新并启动。单次审批只允许一个批次。浏览器与审核终端共享同一系统账号时，只能用于流程演练。
 - 项目所有者 local 可向 `POST /api/v1/projects/{id}/members` 提交 `{"userId":"guest","role":"VIEWER"}`。可选的本地成员使用 REALENV_MEMBER_ID 和 REALENV_MEMBER_TOKEN 在 18080 端口以 Bearer 方式认证。VIEWER 可读获授权项目的 resources 和 knowledge，TESTER 另可导入资料。成员无权转授、执行和审批。独立 reviewer 默认有审核权，可切到 VIEWER 禁止审核，恢复时设 REVIEWER。工作台代理始终使用所有者身份。此机制限本机演示。
 - A 组遇到多个明确预期，可填写理由选择其中一条。API 08 的 CONFIRM 同时提交 sourceId、expected.text 和当前 revision，仅接受草案原文候选。接口提取路径冲突需修订资料，未确认项可暂缓，独立用例可继续发布。
 - 本机限额为 120 次、每秒 30 次、并发 4、请求路径及正文共 65536 字节、最多 10 次错误。字节计数不含头部。LOAD 只支持独立 GET，每批最多四阶段，每阶段 1 至 60 秒，权重按用例 ID 合计 100。工作台默认两阶段、等权分配，申请时可调整，实际速率受等待与采样耗时影响。JMeter 进程超时 150 秒。每次准入核对授权、租约、请求序号及剩余预算。停止或租约失效后不重放写入。
@@ -36,20 +36,40 @@
 
 ## 本机自动执行与项目环境
 
-配置 JMETER_HOME 后使用 `python tools/dev.py` 启动。本机启动器仅在已配置 JMeter 时设置 REALENV_LOCAL_STAGES=true，单独启动控制服务默认禁用。数据库初始化脚本会自动新建 project_lab_default，现有项目及记录保留。左侧「环境配置」可新增本机环境、查看动作与上限、切换项目默认 JMeter 环境。默认设置保存在 PostgreSQL。首次直跑未配置时自动创建本机隔离环境。模拟环境仅用于手动流程。
+配置 JMETER_HOME 后使用 `python tools/dev.py` 启动。本机启动器仅在已配置 JMeter 时设置 REALENV_LOCAL_STAGES=true，单独启动控制服务默认禁用。数据库初始化脚本会自动新建 project_lab_default，现有项目及记录保留。左侧「环境配置」可新增本机环境、编辑参数、测试连接、删除环境、查看上限、切换项目默认 JMeter 环境。默认设置保存在 PostgreSQL。首次直跑未配置时自动创建本机隔离环境。模拟环境仅用于手动流程。
 
-1. 在草稿或生效计划的「分阶段执行」中调整功能用例分组。初始首组为第一条完整用例，其余功能用例进入第二组。有独立只读用例时追加性能阶段。分组保存在当前浏览器，执行时写入批次快照。未确认用例保留，不自动发布或改判。
-2. 点击「执行第 1 阶段」直接运行，完成后自动打开阶段报告。核对后再点击下一阶段，或返回计划重跑。重跑按各阶段最新一次结果汇总，计划修订、分组、环境和样例不一致时不会合并。最终报告只代表本机可执行范围。
+1. 在草稿或生效计划的「阶段安排」中调整功能用例分组。初始首组为第一条完整用例，其余功能用例进入第二组。有独立只读用例时追加性能阶段。分组保存在当前浏览器，执行时写入批次快照。未确认用例保留，不自动发布或改判。
+2. 在「执行测试」选择环境，点击「执行第 1 阶段」运行，完成后自动打开阶段报告。核对后回到「执行测试」启动下一阶段或重跑。重跑按各阶段最新一次结果汇总，计划修订、分组、环境及配置版本、样例不一致时不会合并。最终报告只代表本机可执行范围。
 3. 直跑使用固定 demo-file、回环执行器和平台预算，记录 LOCAL_STAGE 系统授权事件，不代签人工审核。普通申请与正式审核规则保持不变。使用 `python tools/workflow_smoke.py --local --automatic` 验证草稿直跑及逐阶段报告。
 
 新增本机接口使用工作台身份。POST `/api/v1/projects/{project}/environments/{id}/default` 将同项目的 JMeter 环境设为默认。POST `/api/v1/local-stages` 需要 Idempotency-Key，请求字段为 planId、mode、stage 和仅 LOAD 必需的 load。stage 含 revision、按用例 ID 划分的 groups 二维数组与从 0 开始的 index。性能测试的 index 等于功能组数。返回 runId、approvalId。同计划运行中不可再次直跑。脚本预览可用 stage 替代 routes。
+
+## 自定义隔离服务
+
+环境配置支持内置样例、HTTP 和 HTTPS。协议与主机、端口分开填写。在启动工作台前将允许访问的完整来源设置到服务端 REALENV_LAB_TARGETS，使用英文逗号分隔，包含显式端口，不含路径。只指定你控制的隔离服务。认证引用的变量名必须以 REALENV_AUTH_ 开头。Bearer 和 X-API-Key 的值为令牌原文，Basic 为用户名、冒号与密码。非回环认证只允许 HTTPS。普通请求头和变量以明文保存在配置与快照中，只填写非敏感内容。基础路径和请求头可以使用 `${TEAM}` 一类变量引用。
+
+以下命令只为本机隔离验证生成一次性凭据。先停掉旧工作台，再在配置好 JMETER_HOME 和 PostgreSQL 的 PowerShell 中运行。
+
+```powershell
+$env:REALENV_LAB_TARGETS = 'http://127.0.0.1:19091'
+$env:REALENV_AUTH_SMOKE = [guid]::NewGuid().ToString()
+.venv/Scripts/python.exe tools/dev.py
+```
+
+另开终端执行 `.venv/Scripts/python.exe tools/environment_smoke.py --local`。脚本临时监听 127.0.0.1:19091，验证新增、编辑、带认证的 HEAD、选择非默认环境、JMX 一致性、用例请求、删除和历史报告。结束后关闭样例服务，正常启动工作台时清除演练的授权和密钥。
+
+- 连接测试向配置的基础路径发 HEAD，超时 3 秒，不跟随重定向。只有 2xx 记为连接通过。内置样例会临时创建回环服务。连接成功不代表业务接口正确。
+- 执行页选择只影响新批次。JMeter 使用运行时属性装载请求头，经回环网关校验会话、动作、预算后转发。凭据引用保留在快照中，解析后的凭据只进入内存和单批次临时 properties 文件，临时目录随批次退出清理。JMX 不能独立重放。自定义服务使用文件样例的请求格式，上传会写入测试服务，响应需给出 data.id，预览返回 status，下载按 HTTP 状态断言。响应体上限 64 KiB。自定义服务页面可见耗时没有真实页面证据时显示证据不足。平台只清理网关数据，不删除目标服务的文件。
+- 环境配置存入已有 environment.policy.target，每次编辑增加 revision。删除通过 RETIRED 保留历史外键。普通申请、执行和报告使用 scope.target 快照，环境变更后需要重新申请。无需新建数据库表。
+- 项目接口前缀为 `/api/v1/projects/{project}`。POST `/targets` 新增配置，POST `/environments/{id}/edit` 更新配置，字段为 name、revision（新增填 0）、protocol、address、port、basePath、headers、variables、auth（none、basic、bearer、apiKey）、credential。POST `/environments/{id}/delete?revision=N` 删除，POST `/environments/{id}/test` 检测已保存配置。脚本预览可传 envId，阶段启动可传 envId 和 envRevision。
+- 执行页从 progress 读取 startedAt、claimed、requests、在途量和预算。阶段报告按负载段、最终报告按阶段展示 P95、吞吐量、采样错误率和采样数，环形图统计有记录的非跳过用例判定。
 
 ## 手动申请与脚本
 
 在「生成测试计划」中切换功能测试和性能测试，点击编号查看用例。功能测试按顺序执行完整场景，性能测试仅使用独立单步只读场景。可编辑 1 至 4 段负载，每段请求数为时长乘目标 RPS。浏览器按计划 ID 保存负载草稿，导出计划附带 `phases.cases` 和等权的 `phases.loadDraft`。申请时选择的范围、权重和负载以审批快照为准。每种测试分别申请，写入需要显式勾选。
 
 - `GET /api/v1/plans/{id}/phases` 返回用例目录 cases（id、steps、functional、performance）、动作权限 actions 与预算 limits。
-- `POST /api/v1/plans/{id}/script` 接收 mode、routes 和可选 load。功能示例为 `{"mode":"VERIFY","routes":["GET /files/{id}/download"]}`。LOAD 必须带与审批一致的阶段、权重、隔离和停止规则。响应含 jmx 和 mapping。预览仅编译，不创建审批或执行批次。计划预览为全范围，申请预览按勾选范围生成。
+- `POST /api/v1/plans/{id}/script` 接收 mode、routes 和可选 load。功能示例为 `{"mode":"VERIFY","routes":["GET /files/{id}/download"]}`。LOAD 必须带与审批一致的阶段、权重、隔离和停止规则。响应含 jmx 和 mapping。预览仅编译，不创建审批或执行批次。计划页仅展示模板，执行页预览按所选环境与范围生成。
 - `GET /api/v1/runs/{id}/progress` 在采样完成后提供 mapping 与 phases。用 label 将 JMX 采样器和 JTL 记录关联至 caseId、接口、期望 HTTP、阶段、线程及计划偏移。并发时按标签归组，重复或缺失的采样不能形成有效阶段数据。
 
 「测试报告」可切换阶段报告和最终报告，并导出 JSON。阶段报告对应所选批次，性能批次另列各负载段实测指标。最终报告按所选批次的计划、环境与样例，自动执行取各分组最新一批，手动申请取各适用模式最新一批。只有各必测用例均有判定、脚本和采样证据齐备、清理确认且负载段采样数相符时才生成最终结论。发现失败会保留失败结论。缺少映射的旧批次仍可查看，汇总显示草稿。未设置性能达标阈值，采样完成不代表达到生产容量要求。

@@ -15,7 +15,12 @@ class RunService {
   @org.springframework.beans.factory.annotation.Value("${REALENV_LOCAL_STAGES:false}")
   private boolean localStages;
 
-  record StageStart(String planId, String mode, LocalStage stage, Load load) {}
+  record StageStart(
+      String planId, String mode, LocalStage stage, Load load, String envId, Integer envRevision) {
+    StageStart(String planId, String mode, LocalStage stage, Load load) {
+      this(planId, mode, stage, load, null, null);
+    }
+  }
 
   @Transactional(isolation = Isolation.READ_COMMITTED)
   Object startStage(String key, StageStart input) {
@@ -29,7 +34,14 @@ class RunService {
         .queryForList(
             "select id from test_run where plan_id=? and status='RUNNING'", input.planId())
         .isEmpty()) throw Fault.conflict("已有批次正在执行");
-    var auth = approvals.localStage(input.planId(), input.stage(), input.mode(), input.load());
+    var auth =
+        approvals.localStage(
+            input.planId(),
+            input.stage(),
+            input.mode(),
+            input.load(),
+            input.envId(),
+            input.envRevision());
     var run = create(new Start(input.planId(), auth.id()), project);
     var response = Map.of("approvalId", auth.id(), "runId", run.runId());
     keys.save(submission, run.runId(), response);

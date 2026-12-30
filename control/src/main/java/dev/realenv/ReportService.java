@@ -34,12 +34,20 @@ class ReportService {
     var row =
         store.one(
             """
-            select r.plan_id,r.snapshot,l.error_count,l.outcome,b.used_bytes,b.closed
-            from test_run r join lab_run l on l.run_id=r.id join run_budget b on b.run_id=r.id
-            where r.id=?
-            """,
+select r.plan_id,r.snapshot,r.created_at,l.worker_id,l.error_count,l.outcome,b.used_bytes,b.closed
+from test_run r join lab_run l on l.run_id=r.id join run_budget b on b.run_id=r.id
+where r.id=?
+""",
             id);
     var result = new LinkedHashMap<String, Object>();
+    result.put("startedAt", ((java.sql.Timestamp) row.get("created_at")).toInstant());
+    result.put("claimed", row.get("worker_id") != null);
+    result.put(
+        "requests",
+        store.db.queryForList(
+            "select ordinal,case_id as \"caseId\",route,finished from lab_request where run_id=?"
+                + " order by ordinal",
+            id));
     result.put("bytes", row.get("used_bytes"));
     result.put("errors", row.get("error_count"));
     result.put("closed", row.get("closed"));
@@ -67,7 +75,8 @@ class ReportService {
             auth.path("mode"),
             auth.path("budget"),
             auth.path("load").path("stages"),
-            actions));
+            actions,
+            auth.at("/scope/target/revision").asInt(0)));
     var outcome =
         row.get("outcome") == null
             ? store.mapper.createObjectNode()

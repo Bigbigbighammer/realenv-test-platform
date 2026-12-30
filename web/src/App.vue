@@ -3,7 +3,7 @@ import StageBoard from './StageBoard.vue'
 import EnvironmentSettings from './EnvironmentSettings.vue'
 import { functionalGroups } from './localStages.js'
 import PhasePlan from './PhasePlan.vue'
-import { defaultStages, stageConfig } from './phases.js'
+import { defaultStages, stageConfig, targetLabel } from './phases.js'
 import WorkflowSteps from './WorkflowSteps.vue'
 import RequirementsView from './RequirementsView.vue'
 import { workflowStates } from './workflow.js'
@@ -41,7 +41,14 @@ const catalog = ref(null)
 const settings = ref(false)
 const environments = ref([])
 const groups = ref([])
-const defaultLab = computed(() => environments.value.find((e) => e.defaultLab))
+const selectedEnv = ref('')
+const labs = computed(() => environments.value.filter((e) => e.adapter === 'jmeter-local-v1'))
+const executionEnv = computed(
+  () =>
+    labs.value.find((e) => e.id === selectedEnv.value) ||
+    labs.value.find((e) => e.defaultLab) ||
+    labs.value[0],
+)
 async function refreshEnvironments() {
   const id = project.value
   const data = await request('projects/' + id + '/resources?kind=ENV')
@@ -66,8 +73,10 @@ function restoreGroups() {
   }
 }
 function startLocal(spec) {
-  stage.value = 2
-  executionPanel.value.startLocal(spec)
+  executionPanel.value.startLocal({
+    ...spec,
+    envRevision: executionEnv.value?.target?.revision ?? 0,
+  })
 }
 const draftStages = ref(defaultStages())
 const draftKey = (id) => 'realenv.load.' + id
@@ -111,10 +120,6 @@ function exportPlan() {
   downloadPlan({ ...plan.value, phases: { cases, groups: groups.value, loadDraft: load } })
 }
 const executionPanel = ref(null)
-function executePhase(mode) {
-  stage.value = 2
-  executionPanel.value?.chooseMode(mode)
-}
 const execution = ref({})
 const isNew = ref(false)
 const stages = computed(() => workflowStates(plan.value, execution.value))
@@ -210,6 +215,7 @@ async function selectProject(id, target) {
   stage.value = 0
   execution.value = {}
   settings.value = false
+  selectedEnv.value = ''
   environments.value = []
   project.value = id
   plan.value = null
@@ -329,7 +335,6 @@ function publish() {
     const id = plan.value.id
     await request('plans/' + id + '/publish', { revision: plan.value.revision })
     await selectProject(project.value, id)
-    stage.value = 2
   })
 }
 function resolveIssue(c, expected) {
@@ -486,10 +491,6 @@ function resolveIssue(c, expected) {
             </h1>
             <div class="actions plan-actions">
               <button @click="run('导出计划', exportPlan)">导出计划</button>
-              <button class="primary" v-if="plan.status === 'ACTIVE'" @click="stage = 2">
-                执行测试
-                <ArrowRight />
-              </button>
               <button @click="openImport(false, true)" :disabled="!!busy">同版重跑</button>
               <button @click="openImport(false)" :disabled="!!busy">
                 <FileUp />
@@ -536,18 +537,14 @@ function resolveIssue(c, expected) {
             </div>
           </div>
           <StageBoard
-            v-if="catalog && plan.status !== 'ARCHIVED' && groups.length"
+            v-if="groups.length"
+            planning
             :model-value="groups"
             @update:model-value="regroup"
-            :environment="defaultLab?.name"
             :plan="plan"
             :catalog="catalog"
             :levels="loadStages"
             :execution="execution"
-            :compact="stage === 3"
-            @settings="settings = true"
-            @start="startLocal"
-            @report="executionPanel.showStage($event)"
             @inspect="inspect"
           />
           <PhasePlan
@@ -556,7 +553,6 @@ function resolveIssue(c, expected) {
             :catalog="catalog"
             v-model:stages="loadStages"
             @inspect="inspect"
-            @execute="executePhase"
           />
           <details v-if="plan.status === 'DRAFT'" class="review-summary">
             <summary>
@@ -704,17 +700,32 @@ function resolveIssue(c, expected) {
             <h1>{{ stage === 2 ? '执行测试' : '测试报告' }}</h1>
             <button @click="stage = 1">查看测试计划</button>
           </div>
+          <div class="environment-choice" v-if="stage === 2">
+            <label>
+              执行环境
+              <select
+                aria-label="执行环境"
+                :disabled="execution.status === 'RUNNING' || execution.busy"
+                :value="executionEnv?.id"
+                @change="selectedEnv = $event.target.value"
+              >
+                <option v-if="!labs.length">内置隔离样例 · 自动创建</option>
+                <option v-for="item in labs" :key="item.id" :value="item.id">
+                  {{ item.name }}{{ item.defaultLab ? ' · 默认' : '' }}
+                </option>
+              </select>
+            </label>
+            <small>{{ targetLabel(executionEnv?.target) }}</small>
+            <button @click="settings = true">管理环境</button>
+          </div>
           <StageBoard
-            v-if="catalog && plan.status !== 'ARCHIVED' && groups.length"
+            v-if="stage === 2 && catalog && plan.status !== 'ARCHIVED' && groups.length"
             :model-value="groups"
-            @update:model-value="regroup"
-            :environment="defaultLab?.name"
+            :environment="executionEnv"
             :plan="plan"
             :catalog="catalog"
             :levels="loadStages"
             :execution="execution"
-            :compact="stage === 3"
-            @settings="settings = true"
             @start="startLocal"
             @report="executionPanel.showStage($event)"
             @inspect="inspect"
@@ -727,6 +738,7 @@ function resolveIssue(c, expected) {
       <SimulationPanel
         v-if="plan && catalog"
         :environments="environments"
+        :execution-env="executionEnv"
         :groups="groups"
         @registered="run('刷新环境', refreshEnvironments)"
         @settings="settings = true"
@@ -844,6 +856,31 @@ function resolveIssue(c, expected) {
 </style>
 
 <style scoped>
+.environment-choice {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 14px;
+  background: white;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.environment-choice label {
+  font-size: 14px;
+  max-width: 100%;
+}
+.environment-choice select {
+  margin-left: 8px;
+  max-width: 70%;
+}
+.environment-choice small {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.environment-choice button {
+  margin-left: auto;
+}
 .env-nav {
   justify-content: flex-start;
   font-size: 13px;

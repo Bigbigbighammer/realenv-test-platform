@@ -22,6 +22,10 @@ review_file = ROOT / ".local" / "review.token"
 def start(directory, args, **env):
     child_env = dict(os.environ)
     child_env.pop("REALENV_REVIEWER_TOKEN", None)
+    if directory != "planner":
+        for key in list(child_env):
+            if key.startswith("REALENV_AUTH_"):
+                del child_env[key]
     if directory != "control":
         for key in list(child_env):
             if key.startswith(

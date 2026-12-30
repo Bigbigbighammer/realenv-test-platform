@@ -1,4 +1,5 @@
 <script setup>
+import ReportCharts from './ReportCharts.vue'
 import { computed } from 'vue'
 import { downloadText, modes } from './phases.js'
 const props = defineProps({
@@ -24,6 +25,7 @@ function exportReport() {
         cases: props.plan.cases.map(({ id, code, title }) => ({ id, code, title })),
         scope: props.scope.scope.samples,
         envId: props.scope.envId,
+        environment: props.scope.scope.target,
         parts: props.parts,
         excluded: excluded.value.map((c) => c.code),
       },
@@ -55,6 +57,21 @@ const excluded = computed(() =>
     <strong class="conclusion" :class="{ warn: !state.final || parts.some((p) => p.failed) }">
       {{ state.verdict }} · {{ parts.reduce((n, p) => n + p.failed, 0) }} 项失败
     </strong>
+    <p>
+      {{ scope.scope.target?.name || '内置隔离样例' }} · 配置版本
+      {{ scope.scope.target?.revision ?? 0 }}
+    </p>
+    <ReportCharts
+      :results="parts.flatMap((p) => p.results)"
+      :rows="
+        parts
+          .filter((p) => p.summary)
+          .map((p) => ({
+            ...p.summary,
+            name: p.index == null ? modes[p.mode] : '阶段 ' + (p.index + 1),
+          }))
+      "
+    />
     <article v-for="part in parts" :key="part.index ?? part.mode">
       <div class="line">
         <b>
@@ -82,7 +99,7 @@ const excluded = computed(() =>
       </button>
     </article>
     <p v-if="excluded.length">本机范围外或已暂缓　{{ excluded.map((c) => c.code).join('、') }}</p>
-    <p>未设性能达标阈值。负载指标仅代表本机采样，不推断生产容量。</p>
+    <p>未设性能达标阈值。负载指标仅代表当前环境采样，不推断生产容量。</p>
   </section>
 </template>
 <style scoped>

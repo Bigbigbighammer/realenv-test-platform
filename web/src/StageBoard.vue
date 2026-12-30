@@ -8,11 +8,11 @@ const props = defineProps({
   catalog: Object,
   levels: Array,
   execution: Object,
-  environment: String,
-  compact: Boolean,
+  environment: Object,
+  planning: Boolean,
 })
 const groups = defineModel({ required: true })
-const emit = defineEmits(['start', 'report', 'settings', 'inspect'])
+const emit = defineEmits(['start', 'report', 'inspect'])
 const preview = ref(-1)
 const cases = computed(() => new Map(props.plan.cases.map((c) => [c.id, c])))
 const rows = computed(() =>
@@ -22,7 +22,10 @@ const rows = computed(() =>
     try {
       return {
         ...row,
-        spec: stageSpec(props.plan, props.catalog, groups.value, props.levels, index),
+        spec: {
+          ...stageSpec(props.plan, props.catalog, groups.value, props.levels, index),
+          envId: props.environment?.id,
+        },
       }
     } catch (e) {
       return { ...row, error: e.message }
@@ -42,14 +45,14 @@ function move(id, index) {
 <template>
   <section class="board" v-if="rows.length">
     <div class="line">
-      <strong>
+      <strong v-if="planning">阶段安排 · 共 {{ rows.length }} 个阶段</strong>
+      <strong v-else>
         分阶段执行 · {{ rows.filter((r) => r.run?.status === 'COMPLETED').length }} /
         {{ rows.length }}
       </strong>
-      <button @click="emit('settings')">{{ environment || '本机自动演练' }} · 环境配置</button>
     </div>
-    <p v-if="!compact">仅在本机运行可执行用例，待确认项保留。每阶段独立生成报告，查看后再继续。</p>
-    <details v-if="!compact && groups.flat().length > 1">
+    <p v-if="planning">每组独立生成阶段报告。待确认项不参与测试。</p>
+    <details v-if="planning && groups.flat().length > 1">
       <summary>调整功能用例分组</summary>
       <label v-for="id in groups.flat()" :key="id" class="line">
         {{ cases.get(id)?.code }} · {{ cases.get(id)?.title }}
@@ -67,7 +70,7 @@ function move(id, index) {
       <p>分组变更后单独汇总。历史批次仍可在测试报告中查看。</p>
     </details>
     <template v-for="r in rows" :key="r.index">
-      <div class="row" v-if="!compact || r === next">
+      <div class="row">
         <b>{{ r.index + 1 }}</b>
         <div class="info">
           <strong>
@@ -87,11 +90,11 @@ function move(id, index) {
           </small>
           <small v-if="r.error" class="error">{{ r.error }}</small>
         </div>
-        <button v-if="!compact && r.spec" @click="preview = preview === r.index ? -1 : r.index">
-          脚本
-        </button>
-        <span v-if="r.run?.status === 'RUNNING'">执行中 · {{ r.run.usedCount }} 次</span>
-        <template v-else>
+        <button v-if="r.spec" @click="preview = preview === r.index ? -1 : r.index">脚本</button>
+        <span v-if="!planning && r.run?.status === 'RUNNING'">
+          执行中 · {{ r.run.usedCount }} 次
+        </span>
+        <template v-else-if="!planning">
           <button v-if="r.run" @click="emit('report', r.run.runId)">
             {{ r.run.status === 'COMPLETED' ? '阶段报告' : '未完成 · 报告' }}
           </button>
@@ -105,13 +108,12 @@ function move(id, index) {
         </template>
       </div>
       <ScriptMap
-        v-if="!compact && preview === r.index && r.spec"
+        v-if="preview === r.index && r.spec"
         :plan="plan"
         :config="r.spec"
         @inspect="emit('inspect', $event)"
       />
     </template>
-    <p v-if="compact && !next">全部阶段已结束，请在最终报告中核对结论。</p>
   </section>
 </template>
 <style scoped>

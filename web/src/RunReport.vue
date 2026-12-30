@@ -1,6 +1,7 @@
 <script setup>
+import ReportCharts from './ReportCharts.vue'
 import ScriptMap from './ScriptMap.vue'
-import { modes, downloadText } from './phases.js'
+import { modes, downloadText, targetLabel } from './phases.js'
 import { comparable, rates } from './review.js'
 import { computed, onMounted, ref } from 'vue'
 import { request } from './planning.js'
@@ -32,6 +33,16 @@ const saved = ref(false)
 const labels = { PASS: '通过', FAIL: '失败', INSUFFICIENT: '证据不足', SKIPPED: '跳过' }
 const actual = (data) => data?.results.find((row) => row.actual?.summary)?.actual
 const batch = computed(() => actual(report.value))
+const chartRows = computed(() =>
+  progress.value?.phases?.length
+    ? progress.value.phases.map((r) => ({
+        ...r,
+        name: approved.value.load ? '负载段 ' + r.phase : '本批次',
+      }))
+    : batch.value
+      ? [{ ...batch.value.summary, name: '本批次' }]
+      : [],
+)
 const snapshot = (run) => props.approvals.find((a) => a.id === run.approvalId)?.snapshot
 const approved = computed(() => snapshot(props.run))
 const matches = computed(() =>
@@ -141,10 +152,20 @@ onMounted(() =>
       </button>
     </div>
     <p v-if="error" role="alert">{{ error }}</p>
+    <p v-if="run.status !== 'COMPLETED' && run.reason" role="alert">{{ run.reason }}</p>
     <template v-if="report">
       <p>
+        {{ approved.scope.target?.name || '内置隔离样例' }} ·
+        {{ targetLabel(approved.scope.target) }} · 配置版本
+        {{ approved.scope.target?.revision ?? 0 }}
+      </p>
+      <ReportCharts :rows="chartRows" :results="report.results" />
+      <p v-if="progress?.cleanup?.gatewayOnly">
+        仅确认本机网关清理。目标服务的数据需单独核对，页面可见时间没有通过真实页面观测。
+      </p>
+      <p>
         已判定 {{ report.verified }} / {{ report.applicable }} 条 · 验证覆盖率
-        {{ coverage.coverage }} · 业务通过率 {{ coverage.pass }} · 仅适用于本机样例
+        {{ coverage.coverage }} · 业务通过率 {{ coverage.pass }} · 仅适用于所选测试环境
       </p>
       <div
         v-for="row in report.results.filter(

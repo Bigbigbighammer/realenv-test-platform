@@ -51,6 +51,7 @@ export function phaseBundle(planId, runs, approvals, anchor) {
       !s ||
       !sameSchedule(s.scope.localStage, ref.scope.localStage) ||
       s.envId !== ref.envId ||
+      s.scope.target?.revision !== ref.scope.target?.revision ||
       s.scope.samples[0] !== ref.scope.samples[0]
     )
       return []
@@ -122,4 +123,10 @@ export function finalStatus(parts) {
     final,
     verdict: !final ? '汇总草稿' : required.some((p) => p.failed) ? '存在失败' : '测试完成',
   }
+}
+
+export function targetLabel(target) {
+  if (!target || target.protocol === 'fixture') return '内置样例 · 127.0.0.1 · 动态端口'
+  const path = target.basePath.replace(/\$\{(\w+)\}/g, (_, name) => target.variables[name])
+  return target.protocol + '://' + target.address + ':' + target.port + path
 }

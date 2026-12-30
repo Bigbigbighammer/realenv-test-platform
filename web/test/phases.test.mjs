@@ -1,5 +1,5 @@
 import { stageList, stageSpec, functionalGroups } from '../src/localStages.js'
-import { sameSchedule } from '../src/phases.js'
+import { sameSchedule, targetLabel } from '../src/phases.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
@@ -125,4 +125,29 @@ test('separate manual and local runs, revisions and grouping histories', () => {
   assert.equal(sameSchedule(stage, undefined), false)
   assert.equal(sameSchedule(stage, { ...stage, revision: 2 }), false)
   assert.equal(sameSchedule(stage, { ...stage, groups: [['a', 'b']] }), false)
+})
+
+test('do not combine batches from different environment configurations', () => {
+  const runs = ['first', 'new'].map((approvalId) => ({ approvalId, planId: 'p' }))
+  const approvals = runs.map(({ approvalId }, revision) => ({
+    id: approvalId,
+    snapshot: { envId: 'one', scope: { samples: ['demo'], target: { revision } } },
+  }))
+  assert.deepEqual(
+    phaseBundle('p', runs, approvals, runs[1]).map((item) => item.approvalId),
+    ['new'],
+  )
+})
+
+test('display the destination after environment variable substitution', () => {
+  assert.equal(
+    targetLabel({
+      protocol: 'http',
+      address: '127.0.0.1',
+      port: 19091,
+      basePath: '/${TEAM}/v1',
+      variables: { TEAM: 'sandbox' },
+    }),
+    'http://127.0.0.1:19091/sandbox/v1',
+  )
 })
