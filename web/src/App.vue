@@ -586,6 +586,7 @@ function resolveIssue(c, expected) {
           @progress="execution = $event"
           @report="stage = 3"
           @execute="stage = 2"
+          @inspect="inspect"
         />
       </template>
     </main>

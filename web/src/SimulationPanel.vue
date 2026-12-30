@@ -15,7 +15,7 @@ const props = defineProps({
   project: { type: String, required: true },
 })
 const open = ref(true)
-const emit = defineEmits(['progress', 'report', 'execute'])
+const emit = defineEmits(['progress', 'report', 'execute', 'inspect'])
 const busy = ref(false)
 const error = ref('')
 const environments = ref([])
@@ -275,6 +275,7 @@ async function stop() {
         <button @click="perform(refresh)" :disabled="busy">刷新</button>
       </div>
       <RunReport
+        @inspect="emit('inspect', $event)"
         :key="reportRun.runId"
         :run="reportRun"
         :project="project"

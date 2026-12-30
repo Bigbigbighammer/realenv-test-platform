@@ -9,6 +9,8 @@ const props = defineProps({
   history: Array,
   approvals: Array,
 })
+const emit = defineEmits(['inspect'])
+const byId = computed(() => new Map(props.plan.cases.map((c) => [c.id, c])))
 const report = ref(null)
 const coverage = computed(() => rates(props.plan, report.value))
 const baseline = ref('')
@@ -123,7 +125,16 @@ onMounted(() =>
         {{ coverage.coverage }} · 业务通过率 {{ coverage.pass }} · 仅适用于本机样例
       </p>
       <div v-for="row in report.results" :key="row.caseId" class="result">
-        <code>{{ plan.cases.find((c) => c.id === row.caseId)?.code }}</code>
+        <button
+          class="case-link"
+          v-if="byId.has(row.caseId)"
+          :aria-label="'查看计划用例 ' + byId.get(row.caseId).code"
+          @click="emit('inspect', row.caseId)"
+        >
+          <code>{{ byId.get(row.caseId).code }}</code>
+          <span>{{ byId.get(row.caseId).title }}</span>
+        </button>
+        <span v-else>用例不可用</span>
         <strong :class="row.verdict">{{ labels[row.verdict] }}</strong>
         <span>
           {{ row.reason }}
@@ -230,7 +241,9 @@ onMounted(() =>
 }
 .result {
   display: grid;
-  grid-template-columns: 85px 85px 1fr;
+  grid-template-columns: minmax(160px, 1fr) 80px minmax(0, 1.3fr);
+  align-items: center;
+  border-bottom: 1px solid var(--border);
   gap: 10px;
   padding: 8px 0;
 }
@@ -277,5 +290,28 @@ details {
 }
 form {
   display: grid;
+}
+.case-link {
+  color: var(--teal);
+  padding: 4px 2px;
+  border: 0;
+  justify-content: flex-start;
+  text-align: left;
+  margin: 0;
+}
+.case-link:hover span {
+  text-decoration: underline;
+}
+.case-link code {
+  flex-shrink: 0;
+}
+@media (max-width: 650px) {
+  .result {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .result > span:last-child {
+    grid-column: 1/-1;
+    font-size: 13px;
+  }
 }
 </style>
