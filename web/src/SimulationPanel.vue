@@ -1,14 +1,21 @@
 <script setup>
-import { computed, onUnmounted, ref } from 'vue'
+import { weights } from './review.js'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ChevronDown, ShieldCheck } from 'lucide-vue-next'
 import RunReport from './RunReport.vue'
 import { request } from './planning.js'
 
+const custom = ref({})
+const concurrency = ref(2)
+const counters = ref(null)
+const loadCases = computed(() => scenarios.value.filter((c) => routes.value.includes(c.steps[0])))
 const props = defineProps({
+  stage: Number,
   plan: { type: Object, required: true },
   project: { type: String, required: true },
 })
-const open = ref(false)
+const open = ref(true)
+const emit = defineEmits(['progress', 'report', 'execute'])
 const busy = ref(false)
 const error = ref('')
 const environments = ref([])
@@ -31,6 +38,7 @@ const variants = {
   'bad-state': '预览状态异常',
   'denied-bypass': '权限异常',
 }
+const allApprovals = ref([])
 const history = ref([])
 const routes = ref([])
 const requests = ref(1)
@@ -38,6 +46,46 @@ const approvals = ref([])
 const selected = ref('')
 const approval = computed(() => approvals.value.find((a) => a.id === selected.value))
 const run = ref(null)
+const reportId = ref('')
+const reportRuns = computed(() =>
+  history.value.filter(
+    (item) =>
+      item.planId === props.plan.id &&
+      item.status !== 'RUNNING' &&
+      approvals.value.some(
+        (a) =>
+          a.id === item.approvalId &&
+          environments.value.some(
+            (e) => e.id === a.snapshot.envId && e.adapter === 'jmeter-local-v1',
+          ),
+      ),
+  ),
+)
+const reportRun = computed(
+  () => reportRuns.value.find((item) => item.runId === reportId.value) || reportRuns.value[0],
+)
+function viewReport() {
+  reportId.value = run.value.runId
+  emit('report')
+}
+watch([run, approval, reportRuns], () => {
+  if (!disposed)
+    emit('progress', {
+      status: run.value?.status || approval.value?.status,
+      reports: reportRuns.value.length,
+      complete: reportRuns.value.some((r) => r.status === 'COMPLETED'),
+    })
+})
+onMounted(() => perform(load))
+watch(
+  () => props.stage,
+  (stage) => {
+    if (stage === 2 || stage === 3) {
+      open.value = true
+      perform(refresh)
+    }
+  },
+)
 const stopReason = ref('')
 const active = computed(() => props.plan.status === 'ACTIVE')
 const labels = {
@@ -94,7 +142,7 @@ async function perform(action) {
     error.value = err.message
   } finally {
     busy.value = false
-    if (!disposed && open.value && !error.value) {
+    if (!disposed && !error.value) {
       if (run.value?.status === 'RUNNING') timer = setTimeout(() => perform(checkRun), 700)
       else if (approval.value?.status === 'PENDING')
         timer = setTimeout(() => perform(refresh), 3000)
@@ -104,11 +152,20 @@ async function perform(action) {
 
 async function checkRun() {
   run.value = { ...(await request('runs/' + run.value.runId)), approvalId: selected.value }
+  const latest = run.value
+  const updated = { ...latest, planId: props.plan.id }
+  const known = history.value.some((item) => item.runId === latest.runId)
+  history.value = known
+    ? history.value.map((item) => (item.runId === latest.runId ? updated : item))
+    : [updated, ...history.value]
+  counters.value = realBatch.value ? await request('runs/' + run.value.runId + '/progress') : null
 }
 async function refresh() {
   const list = await resources('APPROVAL')
+  allApprovals.value = list
   approvals.value = list.filter((item) => item.snapshot.planId === props.plan.id)
   if (!approval.value && !selected.value) selected.value = approvals.value[0]?.id || ''
+  counters.value = null
   run.value = null
   if (approval.value) {
     history.value = await resources('RUN')
@@ -133,19 +190,17 @@ function selectDefaults() {
   requests.value = environment.value?.limit.maxRequests || 1
 }
 function loadProfile() {
-  const ids = scenarios.value.filter((c) => routes.value.includes(c.steps[0])).map((c) => c.id)
+  const ids = loadCases.value.map((c) => c.id)
   const stages = [Math.max(1, Math.floor(rps.value / 2)), rps.value].map((targetRps, i) => ({
     targetRps,
-    concurrency: i + 1,
+    concurrency: i ? concurrency.value : 1,
     durationSeconds: seconds.value,
   }))
   if (stages.reduce((sum, s) => sum + s.targetRps * s.durationSeconds, 0) > requests.value)
     throw Error('阶段总采样数超过申请上限')
   return {
     stages,
-    weights: Object.fromEntries(
-      ids.map((id, i) => [id, Math.floor(100 / ids.length) + Number(i < 100 % ids.length)]),
-    ),
+    weights: weights(ids, custom.value),
     isolationRef: 'loopback',
     stopRules: { errors: environment.value.limit.errorLimit },
   }
@@ -153,7 +208,6 @@ function loadProfile() {
 function toggle() {
   open.value = !open.value
   if (open.value) perform(load)
-  else clearTimeout(timer)
 }
 async function register() {
   await request('projects/' + props.project + '/environments', {
@@ -196,13 +250,51 @@ async function stop() {
   run.value = await request('runs/' + run.value.runId + '/stop', {
     reason: stopReason.value.trim(),
   })
-  run.value.approvalId = selected.value
+  await checkRun()
   stopReason.value = ''
 }
 </script>
 
 <template>
-  <section class="simulation">
+  <section v-if="stage === 3" class="simulation report-view">
+    <p v-if="error" class="error">{{ error }}</p>
+    <template v-if="reportRun">
+      <div class="line">
+        <label>
+          隔离批次
+          <select
+            aria-label="报告批次"
+            :value="reportRun.runId"
+            @change="reportId = $event.target.value"
+          >
+            <option v-for="item in reportRuns" :key="item.runId" :value="item.runId">
+              {{ item.runId.slice(0, 8) }} · {{ labels[item.status] }} · {{ item.usedCount }} 次请求
+            </option>
+          </select>
+        </label>
+        <button @click="perform(refresh)" :disabled="busy">刷新</button>
+      </div>
+      <RunReport
+        :key="reportRun.runId"
+        :run="reportRun"
+        :project="project"
+        :plan="plan"
+        :approvals="allApprovals"
+        :history="history"
+      />
+    </template>
+    <div v-else class="zero">
+      <p>
+        {{
+          run?.status === 'RUNNING'
+            ? '测试执行中，结束后可查看报告。'
+            : '暂无隔离测试报告。本地模拟不产生 JMeter 采样。'
+        }}
+      </p>
+      <button @click="emit('execute')">查看执行批次</button>
+    </div>
+  </section>
+  <section v-else class="simulation">
     <button class="toggle" :aria-expanded="open" @click="toggle">
       <ShieldCheck />
       执行预检
@@ -229,7 +321,7 @@ async function stop() {
                 故障场景
                 <select v-model="sample">
                   <option v-for="v in environment.samples" :key="v" :value="v">
-                    {{ variants[v] }}
+                    {{ variants[v] || v }}
                   </option>
                 </select>
               </label>
@@ -260,10 +352,30 @@ async function stop() {
                     form="apply-budget"
                   />
                 </label>
-                <p>先以一半速率单线程采样，再用两个线程达到峰值。按用例均分权重。</p>
+                <p>先以一半速率单线程采样，再按指定并发执行。权重默认均分。</p>
               </div>
             </div>
             <form id="apply-budget" v-if="options.length" @submit.prevent="perform(apply)">
+              <template v-if="loadTest">
+                <label>
+                  峰值并发
+                  <input type="number" min="1" max="4" v-model.number="concurrency" required />
+                </label>
+                <label v-for="(c, i) in loadCases" :key="c.id">
+                  {{ plan.cases.find((item) => item.id === c.id)?.code }} 权重 %
+                  <input
+                    type="number"
+                    min="1"
+                    max="100"
+                    :value="
+                      custom[c.id] ??
+                      Math.floor(100 / loadCases.length) + Number(i < 100 % loadCases.length)
+                    "
+                    @change="custom[c.id] = Number($event.target.value)"
+                    required
+                  />
+                </label>
+              </template>
               <label v-for="[route, type] in options" :key="route" class="choice">
                 <input type="checkbox" v-model="routes" :value="route" />
                 <code>{{ route }}</code>
@@ -313,13 +425,34 @@ async function stop() {
             </select>
             <p>
               {{ realBatch ? 'JMeter' : '模拟' }} · {{ approval.snapshot.mode }} ·
-              {{ variants[approval.snapshot.scope.samples[0]] }} ·
-              {{ approval.snapshot.scope.routes.join('、') }} · 上限
+              {{
+                variants[approval.snapshot.scope.samples[0]] || approval.snapshot.scope.samples[0]
+              }}
+              · {{ approval.snapshot.scope.routes.join('、') }} · 上限
               {{ approval.snapshot.budget.maxRequests }} 次
             </p>
             <p>有效至 {{ new Date(approval.snapshot.expiresAt).toLocaleString() }}</p>
             <div v-if="run" aria-live="polite">
               <strong>{{ labels[run.status] }} · 已计数 {{ run.usedCount }} 次</strong>
+              <p>
+                剩余 {{ Math.max(0, approval.snapshot.budget.maxRequests - run.usedCount) }} 次 ·
+                在途 {{ run.inflight }} / {{ approval.snapshot.budget.concurrency }}
+              </p>
+              <p v-if="counters">
+                错误 {{ counters.errors }} / {{ approval.snapshot.budget.errorLimit }} · 已用
+                {{ counters.bytes }} 字节 ·
+                {{
+                  counters.cleaned
+                    ? '已清理'
+                    : run.status === 'RUNNING'
+                      ? '执行中'
+                      : '清理未确认，请核查'
+                }}
+              </p>
+              <p v-if="counters?.cleanup">
+                样例文件 · 创建 {{ counters.cleanup.created }} · 清理
+                {{ counters.cleanup.removed }} · 残留 {{ counters.cleanup.remaining }}
+              </p>
               <p v-if="run.reason">{{ run.reason }}</p>
             </div>
             <form v-if="run?.status === 'RUNNING'" @submit.prevent="perform(stop)" class="actions">
@@ -347,20 +480,24 @@ async function stop() {
           </template>
         </div>
       </div>
-      <RunReport
+      <button
         v-if="realBatch && run && run.status !== 'RUNNING'"
-        :key="run.runId"
-        :run="run"
-        :project="project"
-        :plan="plan"
-        :approvals="approvals"
-        :history="history"
-      />
+        class="primary"
+        @click="viewReport"
+      >
+        查看本批次报告
+      </button>
     </div>
   </section>
 </template>
 
 <style scoped>
+.report-view {
+  padding: 20px;
+}
+.report-view .line {
+  flex-wrap: wrap;
+}
 .simulation {
   background: white;
   border: 1px solid var(--border);

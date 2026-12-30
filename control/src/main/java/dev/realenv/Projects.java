@@ -93,12 +93,12 @@ class Projects {
     for (int i = 0; i < files.size(); i++) {
       String kind = entries.get(i).path("kind").asText("");
       String path = entries.get(i).path("path").asText("");
+      ByteBuffer bytes = ByteBuffer.wrap(files.get(i).getBytes());
       try {
-        String text =
-            UTF_8.newDecoder().decode(ByteBuffer.wrap(files.get(i).getBytes())).toString();
+        String text = UTF_8.newDecoder().decode(bytes).toString();
         parts.add(new ProjectService.SourceFile(path, kind, text.replaceFirst("^\uFEFF", "")));
       } catch (CharacterCodingException e) {
-        throw Fault.bad(path + " 需要 UTF-8 编码");
+        throw Fault.bad(path + " 第 " + (bytes.position() + 1) + " 字节不是有效的 UTF-8 编码");
       }
     }
     return projects.upload(project, manifest, parts);

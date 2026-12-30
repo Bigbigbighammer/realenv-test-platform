@@ -38,6 +38,11 @@ class Reports {
     this.knowledge = knowledge;
   }
 
+  @GetMapping("/runs/{id}/progress")
+  Map<String, Object> progress(@PathVariable String id) {
+    return reports.progress(id);
+  }
+
   @GetMapping("/runs/{id}/report")
   Map<String, Object> report(@PathVariable String id) {
     return reports.report(id);

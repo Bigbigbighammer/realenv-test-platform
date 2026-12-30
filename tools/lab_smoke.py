@@ -18,7 +18,11 @@ def prepare():
     ]
     version = upload(project)
     pid = plan(project, version).split("/")[1]
-    env = post(
+    return project, pid, register(project)
+
+
+def register(project):
+    return post(
         f"projects/{project}/environments",
         201,
         json={
@@ -28,7 +32,6 @@ def prepare():
             "secretRef": "none",
         },
     )["id"]
-    return project, pid, env
 
 
 def review(path, body):
@@ -43,13 +46,18 @@ def review(path, body):
 
 
 def launch(project, pid, env, sample, load=False):
-    now = datetime.now(UTC)
     data = api.get("plans/" + pid).json()
     cases = [
         c
         for c in data["cases"]
         if c["status"] == "READY" and (not load or "POST /files" not in c["routes"])
     ]
+    run_id, data, report = sample_batch(pid, env, sample, cases, load)
+    return check_results(run_id, data, report, cases, sample, load)
+
+
+def sample_batch(pid, env, sample, cases, load=False):
+    now = datetime.now(UTC)
     scope = {
         "tenantId": "demo-tenant",
         "accounts": ["demo-user"],
@@ -62,7 +70,7 @@ def launch(project, pid, env, sample, load=False):
         "envId": env,
         "scope": scope,
         "budget": {
-            "maxRequests": 32,
+            "maxRequests": max(32, sum(len(c["routes"]) for c in cases)),
             "maxBytes": 4096,
             "maxRps": 8,
             "concurrency": 2,
@@ -100,6 +108,10 @@ def launch(project, pid, env, sample, load=False):
             break
     assert data["status"] == "COMPLETED", data
     report = api.get("runs/" + run["runId"] + "/report").raise_for_status().json()
+    return run["runId"], data, report
+
+
+def check_results(run_id, data, report, cases, sample, load):
     results = {row["caseId"]: row for row in report["results"]}
     preview = "AC-07"
     expected = {"slow": "FAIL", "bad-state": "FAIL", "interrupted": "INSUFFICIENT"}
@@ -119,7 +131,7 @@ def launch(project, pid, env, sample, load=False):
         == data["usedCount"]
         == (12 if load else 3)
     )
-    return run["runId"], files["jtl"]
+    return run_id, files["jtl"]
 
 
 def exercise_knowledge(project, run, evidence, retest):

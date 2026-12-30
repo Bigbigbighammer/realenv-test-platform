@@ -129,6 +129,12 @@ class Fixture:
         self.variant = self.auth["scope"]["samples"][0]
         self.session = secrets.token_hex(16)
         self.stop = stop
+        self.fault_cases = {
+            s["caseId"]
+            for s in steps
+            if self.variant.startswith("defect-")
+            and s.get("criterion") == "AC-" + self.variant.removeprefix("defect-")
+        }
         self.files = {}
         self.browser = Browser(steps, self.variant)
         self.lock = threading.Lock()
@@ -221,11 +227,22 @@ class Fixture:
             elif sample.route == PREVIEW:
                 code, body = (
                     200,
-                    {"status": "FAILED" if self.variant == "bad-state" else "READY"},
+                    {
+                        "status": "FAILED"
+                        if self.variant == "bad-state" or sample.case in self.fault_cases
+                        else "READY"
+                    },
                 )
             elif sample.route == DOWNLOAD:
                 time.sleep(0.12 if self.variant == "slow" else 0.01)
-                code, body = (200 if self.variant == "denied-bypass" else 403), {}
+                code, body = (
+                    (
+                        200
+                        if self.variant == "denied-bypass" or sample.case in self.fault_cases
+                        else 403
+                    ),
+                    {},
+                )
             else:
                 raise ValueError("not in fixture")
             error = code != sample.expected or body.get("status") == "FAILED"
@@ -251,15 +268,32 @@ class Fixture:
             )
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
+            interrupted = False
             try:
                 self.run_jmeter(folder)
+            except (TimeoutError, RuntimeError, OSError) as exc:
+                print("Sampler stopped:", type(exc).__name__, flush=True)
+                interrupted = True
             finally:
                 server.shutdown()
                 server.server_close()
                 self.browser.done.set()
+                created = len(self.files)
                 self.files.clear()
+                cleanup = {
+                    "created": created,
+                    "removed": created - len(self.files),
+                    "remaining": len(self.files),
+                }
             if self.browser.thread.is_alive():
                 self.browser.thread.join(17)
+            if interrupted:
+                return {
+                    "complete": False,
+                    "reason": "采样中止，核对授权与监控状态",
+                    "cleaned": not self.files,
+                    "cleanup": cleanup,
+                }
             raw = (folder / "run.jtl").read_text(encoding="utf-8-sig")
             if self.session in raw:
                 raise ValueError("Unexpected session in raw evidence")
@@ -267,6 +301,7 @@ class Fixture:
             results = verdicts(self.steps, self.samples, rows, self.browser.observed)
             return {
                 "summary": summary,
+                "cleanup": cleanup,
                 "jtl": raw,
                 "jmx": xml,
                 "results": results,

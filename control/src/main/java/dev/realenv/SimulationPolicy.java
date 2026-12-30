@@ -22,7 +22,12 @@ final class SimulationPolicy {
 
   static final String LAB = "jmeter-local-v1";
   static final List<String> SAMPLES =
-      List.of("demo-file", "slow", "interrupted", "bad-state", "denied-bypass");
+      java.util.stream.Stream.concat(
+              java.util.stream.Stream.of(
+                  "demo-file", "slow", "interrupted", "bad-state", "denied-bypass"),
+              java.util.stream.IntStream.rangeClosed(1, 12)
+                  .mapToObj(i -> String.format(Locale.ROOT, "defect-%02d", i)))
+          .toList();
   static final Budget LAB_LIMIT = new Budget(120, 30, 4, 65536, 10);
 
   record Stage(int durationSeconds, int concurrency, int targetRps) {}

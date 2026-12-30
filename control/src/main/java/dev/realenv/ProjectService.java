@@ -110,7 +110,13 @@ class ProjectService {
           || !paths.add(path)) throw Fault.bad("资料路径重复、格式无效或类型未知");
       seen.add(file.kind());
       String text = file.content();
-      if (text.isBlank() || text.contains("\0") || text.getBytes(UTF_8).length > 60000)
+      if (text.contains("\0"))
+        throw Fault.bad(
+            path
+                + " 第 "
+                + (text.substring(0, text.indexOf(0)).chars().filter(c -> c == 10).count() + 1)
+                + " 行含空字符");
+      if (text.isBlank() || text.getBytes(UTF_8).length > 60000)
         throw Fault.bad(path + " 必须为非空文本，最多 60000 字节");
     }
     if (!seen.equals(FULL) && !seen.equals(BASIC)) throw Fault.bad("请提供 PRD + API 或完整四类资料");

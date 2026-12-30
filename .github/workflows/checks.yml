@@ -36,6 +36,7 @@ jobs:
       - run: python -m pytest planner -q
       - run: mvn -B -ntp -f control/pom.xml package
       - run: npm --prefix web ci && npm --prefix web run format:check && npm --prefix web run build
+      - run: node --test web/test/*.mjs
       - name: Verify end-to-end publication
         env:
           REALENV_DB_URL: jdbc:postgresql://127.0.0.1:5432/realenv

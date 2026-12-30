@@ -1,4 +1,5 @@
 <script setup>
+import { comparable, rates } from './review.js'
 import { computed, onMounted, ref } from 'vue'
 import { request } from './planning.js'
 const props = defineProps({
@@ -9,6 +10,7 @@ const props = defineProps({
   approvals: Array,
 })
 const report = ref(null)
+const coverage = computed(() => rates(props.plan, report.value))
 const baseline = ref('')
 const prior = ref(null)
 const error = ref('')
@@ -36,10 +38,7 @@ const matches = computed(() =>
       current &&
       item.runId !== props.run.runId &&
       item.status === 'COMPLETED' &&
-      other.envId === current.envId &&
-      other.mode === current.mode &&
-      JSON.stringify(other.load) === JSON.stringify(current.load) &&
-      JSON.stringify(other.scope.routes) === JSON.stringify(current.scope.routes)
+      comparable(current, other)
     )
   }),
 )
@@ -70,8 +69,15 @@ async function perform(fn) {
 }
 async function compare() {
   prior.value = null
-  if (baseline.value)
-    prior.value = actual(await request('runs/' + baseline.value + '/report'))?.summary
+  if (!baseline.value) return
+  const [current, other] = await Promise.all(
+    [props.run.runId, baseline.value].map((id) => request('runs/' + id + '/progress')),
+  )
+  if (JSON.stringify(current.profile) !== JSON.stringify(other.profile)) {
+    baseline.value = ''
+    throw Error('用例顺序、权重或执行预算不一致，请选择相同方案')
+  }
+  prior.value = actual(await request('runs/' + baseline.value + '/report'))?.summary
 }
 async function download(kind, id) {
   const response = await fetch('/api/v1/evidence/' + id, { headers: { 'X-RealEnv': 'workbench' } })
@@ -112,7 +118,10 @@ onMounted(() =>
     <h3>隔离验证报告</h3>
     <p v-if="error" role="alert">{{ error }}</p>
     <template v-if="report">
-      <p>已判定 {{ report.verified }} / {{ report.applicable }} 条 · 仅适用于本机样例</p>
+      <p>
+        已判定 {{ report.verified }} / {{ report.applicable }} 条 · 验证覆盖率
+        {{ coverage.coverage }} · 业务通过率 {{ coverage.pass }} · 仅适用于本机样例
+      </p>
       <div v-for="row in report.results" :key="row.caseId" class="result">
         <code>{{ plan.cases.find((c) => c.id === row.caseId)?.code }}</code>
         <strong :class="row.verdict">{{ labels[row.verdict] }}</strong>
@@ -134,7 +143,8 @@ onMounted(() =>
         >
           <option value="">选择同方案对比批次</option>
           <option v-for="item in matches" :key="item.runId" :value="item.runId">
-            {{ item.runId.slice(0, 8) }} · {{ snapshot(item).scope.samples[0] }}
+            {{ item.planId === plan.id ? '本版' : '历史版' }} · {{ item.runId.slice(0, 8) }} ·
+            {{ snapshot(item).scope.samples[0] }}
           </option>
         </select>
         <p v-if="delayed(batch.summary) || (prior && delayed(prior))" role="alert">

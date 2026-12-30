@@ -27,6 +27,56 @@ class ReportService {
             .get("project_id");
   }
 
+  @Transactional(
+      readOnly = true,
+      isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+  Map<String, Object> progress(String id) {
+    var row =
+        store.one(
+            """
+            select r.plan_id,r.snapshot,l.error_count,l.outcome,b.used_bytes,b.closed
+            from test_run r join lab_run l on l.run_id=r.id join run_budget b on b.run_id=r.id
+            where r.id=?
+            """,
+            id);
+    var result = new LinkedHashMap<String, Object>();
+    result.put("bytes", row.get("used_bytes"));
+    result.put("errors", row.get("error_count"));
+    result.put("closed", row.get("closed"));
+    result.put("projectId", project(id));
+    result.put("planId", row.get("plan_id"));
+    var snapshot = store.read(row.get("snapshot"));
+    var auth = snapshot.path("authorization");
+    var weights = auth.path("load").path("weights");
+    var codes = new HashMap<String, String>();
+    store
+        .db
+        .queryForList("select id,code from test_case where plan_id=?", row.get("plan_id"))
+        .forEach(c -> codes.put((String) c.get("id"), (String) c.get("code")));
+    var actions = new ArrayList<Object>();
+    for (var action : snapshot.path("actions")) {
+      String key = action.path("caseId").asText();
+      actions.add(
+          List.of(codes.get(key), action.path("route").asText(), weights.path(key).asInt()));
+    }
+    // Stable codes survive a new publication. UUIDs and fault injection vary by run.
+    result.put(
+        "profile",
+        List.of(
+            auth.path("envId"),
+            auth.path("mode"),
+            auth.path("budget"),
+            auth.path("load").path("stages"),
+            actions));
+    var outcome =
+        row.get("outcome") == null
+            ? store.mapper.createObjectNode()
+            : store.read(row.get("outcome"));
+    result.put("cleaned", outcome.path("cleaned").asBoolean());
+    result.put("cleanup", outcome.path("cleanup"));
+    return result;
+  }
+
   record Evidence(String kind, String body) {}
 
   Evidence evidence(String id) {

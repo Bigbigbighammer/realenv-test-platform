@@ -128,6 +128,8 @@ class LabService {
             Map.of(
                 "caseId",
                 caseId,
+                "criterion",
+                item.path("criterionCode").asText(item.path("code").asText()),
                 "routes",
                 routes,
                 "assertion",

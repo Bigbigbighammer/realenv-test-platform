@@ -210,6 +210,11 @@ class SimulationFlowTest {
     assertThat(lab.admit(id, upload)).isEqualTo("ALLOW");
     assertThat(lab.admit(id, upload)).isEqualTo("STOP");
     assertThat(runs.get(id).inflight()).isOne();
+    assertThat(reports.progress(id))
+        .containsEntry("projectId", project)
+        .containsEntry("closed", false)
+        .containsEntry("cleaned", false);
+
     runs.stop(id, new RunService.Stop("stop"));
     lab.release(id, "worker", 0, false);
     lab.release(id, "worker", 0, false);
@@ -219,6 +224,7 @@ class SimulationFlowTest {
         .isEqualTo("STOP");
     assertThat(runs.get(id).usedCount()).isOne();
     assertThat(reports.report(id).get("verified")).isEqualTo(0);
+    assertThat(reports.progress(id)).containsEntry("closed", true);
   }
 
   @Test

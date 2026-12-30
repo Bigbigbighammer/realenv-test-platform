@@ -80,11 +80,18 @@ def export(run, baseline, ai):
         report, plan, current = collect(client, run)
         facts = {"current": current}
         if baseline:
-            old, other, previous = collect(client, baseline)
-            if plan != other or [r["caseId"] for r in report["results"]] != [
-                r["caseId"] for r in old["results"]
-            ]:
-                raise ValueError("请选同一计划、相同 JMX 的基线")
+            _, other, previous = collect(client, baseline)
+            scopes = [
+                client.get(f"runs/{key}/progress").raise_for_status().json()
+                for key in (run, baseline)
+            ]
+            if (
+                run == baseline
+                or plan != other
+                or scopes[0]["projectId"] != scopes[1]["projectId"]
+                or scopes[0]["profile"] != scopes[1]["profile"]
+            ):
+                raise ValueError("请选择同项目、相同用例与负载方案的另一批次")
             facts["baseline"] = previous
     folder = ROOT / ".local" / "reports" / f"{run}-{uuid4().hex[:8]}"
     folder.mkdir(parents=True, exist_ok=False)
