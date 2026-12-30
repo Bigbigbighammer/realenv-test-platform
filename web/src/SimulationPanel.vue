@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onUnmounted, ref } from 'vue'
 import { ChevronDown, ShieldCheck } from 'lucide-vue-next'
+import RunReport from './RunReport.vue'
 import { request } from './planning.js'
 
 const props = defineProps({
@@ -10,7 +11,27 @@ const props = defineProps({
 const open = ref(false)
 const busy = ref(false)
 const error = ref('')
-const environment = ref(null)
+const environments = ref([])
+const engine = ref('file-demo-v1')
+const lab = computed(() => engine.value === 'jmeter-local-v1')
+const environment = computed(() => environments.value.find((e) => e.adapter === engine.value))
+const realBatch = computed(() =>
+  environments.value.some(
+    (e) => e.id === approval.value?.snapshot.envId && e.adapter === 'jmeter-local-v1',
+  ),
+)
+const sample = ref('demo-file')
+const loadTest = ref(false)
+const rps = ref(4)
+const seconds = ref(2)
+const variants = {
+  'demo-file': '正常',
+  slow: '延迟',
+  interrupted: '中断观测',
+  'bad-state': '预览状态异常',
+  'denied-bypass': '权限异常',
+}
+const history = ref([])
 const routes = ref([])
 const requests = ref(1)
 const approvals = ref([])
@@ -24,22 +45,31 @@ const labels = {
   APPROVED: '已批准',
   REJECTED: '已拒绝',
   EXPIRED: '已过期',
-  RUNNING: '模拟中',
+  RUNNING: '执行中',
   ABORTED: '已中止',
   FAILED: '未完成',
-  COMPLETED: '模拟完成',
+  COMPLETED: '已完成',
 }
-const sequences = computed(() =>
+const scenarios = computed(() =>
   props.plan.cases
     .filter((c) => c.status === 'READY')
-    .map((c) =>
-      props.plan.strategy === 'A' ? c.routes : (c.steps || []).map((s) => s.method + ' ' + s.path),
-    )
-    .filter((steps) => steps.every((route) => environment.value?.actions[route])),
+    .map((c) => ({
+      id: c.id,
+      steps:
+        props.plan.strategy === 'A'
+          ? c.routes
+          : (c.steps || []).map((s) => s.method + ' ' + s.path),
+    }))
+    .filter(
+      ({ steps }) =>
+        steps.length &&
+        steps.every((route) => environment.value?.actions[route]) &&
+        (!loadTest.value || (steps.length === 1 && environment.value.actions[steps[0]] === 'READ')),
+    ),
 )
 const options = computed(() => {
   if (!environment.value) return []
-  const used = new Set(sequences.value.flat())
+  const used = new Set(scenarios.value.flatMap((c) => c.steps))
   return Object.entries(environment.value.actions)
     .filter(([route]) => used.has(route))
     .sort()
@@ -73,7 +103,7 @@ async function perform(action) {
 }
 
 async function checkRun() {
-  run.value = await request('runs/' + run.value.runId)
+  run.value = { ...(await request('runs/' + run.value.runId)), approvalId: selected.value }
 }
 async function refresh() {
   const list = await resources('APPROVAL')
@@ -81,20 +111,44 @@ async function refresh() {
   if (!approval.value && !selected.value) selected.value = approvals.value[0]?.id || ''
   run.value = null
   if (approval.value) {
-    run.value = (await resources('RUN')).find((item) => item.approvalId === selected.value)
+    history.value = await resources('RUN')
+    run.value = history.value.find((item) => item.approvalId === selected.value)
     if (run.value) await checkRun()
   }
 }
 async function load() {
-  environment.value = (await resources('ENV'))[0]
-  if (environment.value && !routes.value.length) {
-    const readOnly = sequences.value.filter((steps) =>
-      steps.every((route) => environment.value.actions[route] === 'READ'),
-    )
-    routes.value = [...new Set(readOnly.flat())]
-    requests.value = environment.value.limit.maxRequests
-  }
+  environments.value = await resources('ENV')
+  if (!routes.value.length) selectDefaults()
   await refresh()
+}
+function selectDefaults() {
+  if (!lab.value) loadTest.value = false
+  routes.value = [
+    ...new Set(
+      scenarios.value
+        .filter(({ steps }) => steps.every((route) => environment.value.actions[route] === 'READ'))
+        .flatMap((c) => c.steps),
+    ),
+  ]
+  requests.value = environment.value?.limit.maxRequests || 1
+}
+function loadProfile() {
+  const ids = scenarios.value.filter((c) => routes.value.includes(c.steps[0])).map((c) => c.id)
+  const stages = [Math.max(1, Math.floor(rps.value / 2)), rps.value].map((targetRps, i) => ({
+    targetRps,
+    concurrency: i + 1,
+    durationSeconds: seconds.value,
+  }))
+  if (stages.reduce((sum, s) => sum + s.targetRps * s.durationSeconds, 0) > requests.value)
+    throw Error('阶段总采样数超过申请上限')
+  return {
+    stages,
+    weights: Object.fromEntries(
+      ids.map((id, i) => [id, Math.floor(100 / ids.length) + Number(i < 100 % ids.length)]),
+    ),
+    isolationRef: 'loopback',
+    stopRules: { errors: environment.value.limit.errorLimit },
+  }
 }
 function toggle() {
   open.value = !open.value
@@ -103,9 +157,9 @@ function toggle() {
 }
 async function register() {
   await request('projects/' + props.project + '/environments', {
-    name: '文件服务 · 本地模拟',
+    name: lab.value ? '文件服务 · 隔离执行' : '文件服务 · 本地模拟',
     kind: 'SIM',
-    policy: { adapter: 'file-demo-v1' },
+    policy: { adapter: engine.value },
     secretRef: 'none',
   })
   await load()
@@ -116,8 +170,13 @@ async function apply() {
   const created = await request('approvals', {
     planId: props.plan.id,
     envId: env.id,
-    mode: 'VERIFY',
-    scope: { ...env.identity, routes: routes.value },
+    mode: loadTest.value ? 'LOAD' : 'VERIFY',
+    ...(loadTest.value ? { load: loadProfile() } : {}),
+    scope: {
+      ...env.identity,
+      samples: [lab.value ? sample.value : 'demo-file'],
+      routes: routes.value,
+    },
     budget: { ...env.limit, maxRequests: requests.value },
     startsAt: new Date(now).toISOString(),
     expiresAt: new Date(now + 600000).toISOString(),
@@ -137,6 +196,7 @@ async function stop() {
   run.value = await request('runs/' + run.value.runId + '/stop', {
     reason: stopReason.value.trim(),
   })
+  run.value.approvalId = selected.value
   stopReason.value = ''
 }
 </script>
@@ -146,43 +206,92 @@ async function stop() {
     <button class="toggle" :aria-expanded="open" @click="toggle">
       <ShieldCheck />
       执行预检
-      <span>本地模拟</span>
+      <span>模拟与隔离验证</span>
       <ChevronDown :class="{ up: open }" />
     </button>
     <div v-if="open" class="body">
-      <p>只记录模拟动作和预算，不发送网络请求。模拟完成不代表业务测试通过。</p>
+      <select v-model="engine" aria-label="执行引擎" @change="selectDefaults" :disabled="busy">
+        <option value="file-demo-v1">本地模拟</option>
+        <option value="jmeter-local-v1">JMeter 本机隔离样例</option>
+      </select>
+      <p v-if="!lab">只记录模拟动作和预算，不发送网络请求。模拟完成不代表业务测试通过。</p>
+      <p v-else>仅访问临时回环服务。请确认已配置 JMETER_HOME 并启动执行器。</p>
       <p v-if="error" role="alert" class="error">{{ error }}</p>
       <div class="columns">
         <div v-if="active">
           <strong>申请范围</strong>
           <button v-if="!environment" :disabled="busy" @click="perform(register)">
-            登记文件服务模拟环境
+            登记当前环境
           </button>
-          <form v-else-if="options.length" @submit.prevent="perform(apply)">
-            <label v-for="[route, type] in options" :key="route" class="choice">
-              <input type="checkbox" v-model="routes" :value="route" />
-              <code>{{ route }}</code>
-              <span :class="{ write: type === 'WRITE' }">
-                {{ type === 'WRITE' ? '模拟写入' : '模拟只读' }}
-              </span>
-            </label>
-            <p>仅选完整用例。预览依赖上传时，请同时勾选上传，或只申请下载。</p>
-            <label>
-              请求上限
-              <input
-                type="number"
-                v-model.number="requests"
-                min="1"
-                :max="environment.limit.maxRequests"
-                required
-              />
-            </label>
-            <p>10 分钟内有效 · 每秒最多 1 次 · {{ environment.limit.maxBytes }} 字节</p>
-            <button type="submit" :disabled="busy || !routes.length || run?.status === 'RUNNING'">
-              提交模拟申请
-            </button>
-          </form>
-          <p v-else>没有匹配文件服务模拟目录的有效动作。</p>
+          <template v-else>
+            <div v-if="lab">
+              <label>
+                故障场景
+                <select v-model="sample">
+                  <option v-for="v in environment.samples" :key="v" :value="v">
+                    {{ variants[v] }}
+                  </option>
+                </select>
+              </label>
+              <label>
+                <input type="checkbox" v-model="loadTest" @change="selectDefaults" />
+                只读分级负载
+              </label>
+              <div v-if="loadTest">
+                <label>
+                  峰值 RPS
+                  <input
+                    v-model.number="rps"
+                    type="number"
+                    min="2"
+                    max="30"
+                    required
+                    form="apply-budget"
+                  />
+                </label>
+                <label>
+                  每阶段秒数
+                  <input
+                    v-model.number="seconds"
+                    type="number"
+                    min="1"
+                    max="60"
+                    required
+                    form="apply-budget"
+                  />
+                </label>
+                <p>先以一半速率单线程采样，再用两个线程达到峰值。按用例均分权重。</p>
+              </div>
+            </div>
+            <form id="apply-budget" v-if="options.length" @submit.prevent="perform(apply)">
+              <label v-for="[route, type] in options" :key="route" class="choice">
+                <input type="checkbox" v-model="routes" :value="route" />
+                <code>{{ route }}</code>
+                <span :class="{ write: type === 'WRITE' }">
+                  {{ type === 'WRITE' ? '写入' : '只读' }}
+                </span>
+              </label>
+              <p>仅选完整用例。预览依赖上传时，请同时勾选上传，或只申请下载。</p>
+              <label>
+                请求上限
+                <input
+                  type="number"
+                  v-model.number="requests"
+                  min="1"
+                  :max="environment.limit.maxRequests"
+                  required
+                />
+              </label>
+              <p>
+                10 分钟内有效 · 每秒最多 {{ environment.limit.maxRps }} 次 ·
+                {{ environment.limit.maxBytes }} 字节
+              </p>
+              <button type="submit" :disabled="busy || !routes.length || run?.status === 'RUNNING'">
+                提交申请
+              </button>
+            </form>
+            <p v-else>没有匹配文件服务目录的有效动作。</p>
+          </template>
         </div>
         <div class="history">
           <div class="line">
@@ -203,12 +312,14 @@ async function stop() {
               </option>
             </select>
             <p>
+              {{ realBatch ? 'JMeter' : '模拟' }} · {{ approval.snapshot.mode }} ·
+              {{ variants[approval.snapshot.scope.samples[0]] }} ·
               {{ approval.snapshot.scope.routes.join('、') }} · 上限
               {{ approval.snapshot.budget.maxRequests }} 次
             </p>
             <p>有效至 {{ new Date(approval.snapshot.expiresAt).toLocaleString() }}</p>
             <div v-if="run" aria-live="polite">
-              <strong>{{ labels[run.status] }} · 已模拟 {{ run.usedCount }} 次</strong>
+              <strong>{{ labels[run.status] }} · 已计数 {{ run.usedCount }} 次</strong>
               <p v-if="run.reason">{{ run.reason }}</p>
             </div>
             <form v-if="run?.status === 'RUNNING'" @submit.prevent="perform(stop)" class="actions">
@@ -219,7 +330,7 @@ async function stop() {
                 placeholder="填写中止理由"
                 required
               />
-              <button :disabled="busy || !stopReason.trim()">中止模拟</button>
+              <button :disabled="busy || !stopReason.trim()">中止批次</button>
             </form>
             <template v-else-if="active && approval.status === 'PENDING'">
               <p>请审核人在项目根目录用虚拟环境的 Python 运行</p>
@@ -231,11 +342,20 @@ async function stop() {
               :disabled="busy"
               @click="perform(start)"
             >
-              启动模拟
+              启动批次
             </button>
           </template>
         </div>
       </div>
+      <RunReport
+        v-if="realBatch && run && run.status !== 'RUNNING'"
+        :key="run.runId"
+        :run="run"
+        :project="project"
+        :plan="plan"
+        :approvals="approvals"
+        :history="history"
+      />
     </div>
   </section>
 </template>

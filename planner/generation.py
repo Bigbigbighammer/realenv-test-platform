@@ -11,6 +11,10 @@ from domain import Decision, PlanningError, Scenario
 from provider import PROMPT_VERSION, SENSITIVE, Provider
 
 
+def is_concrete(expected: str) -> bool:
+    return bool(expected and not re.search("待确认|未明确|待定|TBD", expected, re.I))
+
+
 def criterion(req: Section, routes: list[str], refs: list[dict]) -> dict:
     expected, action, role = (req.field(key) for key in ("预期", "操作", "角色"))
     issue = ""
@@ -18,7 +22,7 @@ def criterion(req: Section, routes: list[str], refs: list[dict]) -> dict:
         issue = "缺少关联接口"
     elif not action or not role or len(role) > 64:
         issue = "角色或操作不明确"
-    elif not expected or re.search("待确认|未明确|待定|TBD", expected, re.I):
+    elif not is_concrete(expected):
         issue = "预期结果未明确"
     return {
         "code": req.code,
@@ -38,9 +42,26 @@ def criterion(req: Section, routes: list[str], refs: list[dict]) -> dict:
 def baseline(doc: Index):
     result = []
     for req in doc.requirements.values():
-        matches = [ref for ref in doc.evidence.values() if ref.code == req.code]
+        selected = {k for k, ref in doc.evidence.items() if ref.code == req.code}
+        matches = [ref for k, ref in doc.evidence.items() if k in selected]
         routes = list(dict.fromkeys(r for ref in matches for r in ref.routes))
-        result.append(criterion(req, routes, [ref.reference() for ref in matches]))
+        case = criterion(req, routes, [ref.reference() for ref in matches])
+        rules = extraction_rules(doc, selected)
+        choices = req.values("预期")
+        if any(len(paths) > 1 for mapping in rules.values() for paths in mapping.values()):
+            case["issue"] = "同一接口的响应提取路径冲突，请对照关联文件修订契约"
+        elif (
+            len(choices) > 1
+            and case["issue"] == "预期结果未明确"
+            and all(is_concrete(text) for text in choices)
+        ):
+            case["issue"] = "原文有多个不同预期，请选择本次验收依据"
+            case["alternatives"] = [
+                {"text": text, "assertion": assertion(text)} for text in choices
+            ]
+        if not case["issue"]:
+            case["assertion"] = assertion(case["expected"])
+        result.append(case)
     return result
 
 
@@ -103,6 +124,10 @@ def make_batch(doc: Index, requirements: list[Section]) -> Batch:
         ],
         "evidence": refs,
     }
+    if doc.hints:
+        payload["reviewedSuggestions"] = [
+            {"action": h.action, "note": h.note} for h in doc.hints
+        ]
     text = json.dumps(payload, ensure_ascii=False)
     if len(text) > 40000:
         raise PlanningError("CONTEXT_LIMIT")
@@ -266,6 +291,10 @@ def generate(doc: Index, provider: Provider, client: httpx.Client) -> list[dict]
                 base = criterion(doc.requirements[key], [], [])
                 cases = [{**base, "issue": reason, "steps": []}]
             for case in cases:
+                if doc.hints:
+                    case["knowledge"] = [
+                        {"id": h.id, "revision": h.revision} for h in doc.hints
+                    ]
                 result.append(
                     {**case, "model": provider.model, "promptVersion": PROMPT_VERSION}
                 )

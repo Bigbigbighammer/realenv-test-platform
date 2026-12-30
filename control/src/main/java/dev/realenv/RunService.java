@@ -56,6 +56,7 @@ class RunService {
       if (scenario.included()) {
         for (String route : scenario.routes()) actions.add(new Action(scenario.caseId(), route));
       }
+    boolean lab = approvals.lab(request.approvalId());
     String id = store.id();
     LocalDateTime now = now();
     store.db.update(
@@ -82,11 +83,13 @@ values(?,?,?,'RUNNING',?,1,1,?)
     store.db.update(
         """
 insert into run_budget(id,run_id,route_key,used_count,used_bytes,inflight,window_at,window_count,closed)
-values(?,?,'TOTAL',0,0,0,?,0,false)
+values(?,?,?,0,0,0,?,0,false)
 """,
         store.id(),
         id,
+        lab ? "JMETER" : "TOTAL",
         now);
+    if (lab) store.db.update("insert into lab_run(run_id) values(?)", id);
     Run response = new Run(id, "RUNNING", 0, 0, null);
     keys.save(submission, id, response);
     approvals.audit(project, "local", "START", id, Map.of("approvalId", request.approvalId()));
@@ -100,7 +103,7 @@ values(?,?,'TOTAL',0,0,0,?,0,false)
 select r.status,b.used_count,b.inflight,
   (select a.detail from audit_event a where a.resource_id=r.id and a.action='FINISH') as result
 from test_run r join run_budget b on r.id=b.run_id
-where r.id=? and b.route_key='TOTAL'
+where r.id=?
 """,
             id);
     String reason =
@@ -119,7 +122,7 @@ where r.id=? and b.route_key='TOTAL'
         select r.id as "runId",r.plan_id as "planId",r.approval_id as "approvalId",r.status,
           b.used_count as "usedCount",b.inflight
         from test_run r join approval a on a.id=r.approval_id join environment e on e.id=a.env_id
-        join run_budget b on b.run_id=r.id and b.route_key='TOTAL'
+        join run_budget b on b.run_id=r.id
         where e.project_id=? order by r.created_at desc,r.id
         """,
         project);
@@ -131,9 +134,9 @@ where r.id=? and b.route_key='TOTAL'
 
   private record BudgetState(int used, long bytes, boolean closed, LocalDateTime last) {}
 
-  private record Active(String approvalId, Snapshot snapshot, LocalDateTime leaseUntil) {}
+  record Active(String approvalId, Snapshot snapshot, LocalDateTime leaseUntil) {}
 
-  private Active lock(String id) {
+  Active lock(String id) {
     var rows =
         store.db.query(
             """
@@ -225,12 +228,19 @@ where run_id=? and route_key='TOTAL'
   }
 
   @Transactional
+  void expire(String id) {
+    Active run = lock(id);
+    if (run != null && !now().isBefore(run.leaseUntil()))
+      finish(id, run, "FAILED", "执行器租约超时，未重放请求");
+  }
+
+  @Transactional
   void fail(String id) {
     Active run = lock(id);
     if (run != null) finish(id, run, "FAILED", "模拟操作异常，已停止");
   }
 
-  private void finish(String id, Active run, String status, String reason) {
+  void finish(String id, Active run, String status, String reason) {
     LocalDateTime now = now();
     boolean stopped = "ABORTED".equals(status);
     store.db.update("update run_budget set closed=true where run_id=?", id);

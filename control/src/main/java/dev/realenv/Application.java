@@ -33,9 +33,22 @@ public class Application {
   OncePerRequestFilter auth(
       @Value("${REALENV_USER_TOKEN:}") String token,
       @Value("${REALENV_REVIEWER_TOKEN:}") String reviewer,
+      @Value("${REALENV_EXECUTOR_TOKEN:}") String executor,
+      @Value("${REALENV_MEMBER_ID:}") String member,
+      @Value("${REALENV_MEMBER_TOKEN:}") String memberToken,
+      ProjectService projects,
       ObjectMapper json) {
-    if (!token.isBlank() && token.equals(reviewer))
-      throw new IllegalStateException("Reviewer credential must be distinct");
+    var credentials =
+        java.util.stream.Stream.of(token, reviewer, executor, memberToken)
+            .filter(v -> !v.isBlank())
+            .toList();
+    if (new java.util.HashSet<>(credentials).size() != credentials.size())
+      throw new IllegalStateException("Local credentials must be distinct");
+    if (!memberToken.isBlank()
+        && (!member.matches("[A-Za-z0-9_-]{1,40}")
+            || member.equals("local")
+            || member.equals("reviewer")))
+      throw new IllegalStateException("Invalid member identity");
     return new OncePerRequestFilter() {
       protected void doFilterInternal(
           HttpServletRequest req, HttpServletResponse res, FilterChain chain)
@@ -43,9 +56,41 @@ public class Application {
         String auth = req.getHeader("Authorization");
         boolean review = !reviewer.isBlank() && ("Bearer " + reviewer).equals(auth);
         String path = req.getRequestURI();
+        if (!memberToken.isBlank() && ("Bearer " + memberToken).equals(auth)) {
+          var route =
+              java.util.regex.Pattern.compile(
+                      "/api/v1/projects/([a-f0-9-]{36})/(resources|knowledge|sources)")
+                  .matcher(path);
+          if (route.matches()) {
+            String role = projects.role(route.group(1), member);
+            boolean read = "GET".equals(req.getMethod()) && !"sources".equals(route.group(2));
+            boolean upload = "POST".equals(req.getMethod()) && "sources".equals(route.group(2));
+            if ((read && java.util.Set.of("VIEWER", "TESTER").contains(role))
+                || (upload && "TESTER".equals(role))) {
+              req.setAttribute("actor", member);
+              chain.doFilter(req, res);
+              return;
+            }
+          }
+          res.sendError(403);
+          return;
+        }
+        if (path.startsWith("/internal/review/")) {
+          if (review
+              && "GET".equals(req.getMethod())
+              && path.matches("/internal/review/(knowledge|approvals)/[a-f0-9-]+"))
+            chain.doFilter(req, res);
+          else res.sendError(403);
+          return;
+        }
+        if (path.startsWith("/internal/")) {
+          if (!executor.isBlank() && ("Bearer " + executor).equals(auth)) chain.doFilter(req, res);
+          else res.sendError(401);
+          return;
+        }
         if (review
             && !(("POST".equals(req.getMethod())
-                    && path.matches("/api/v1/approvals/[a-f0-9-]+/review"))
+                    && path.matches("/api/v1/(approvals|knowledge)/[a-f0-9-]+/review"))
                 || ("GET".equals(req.getMethod())
                     && path.matches("/api/v1/approvals/[a-f0-9-]+")))) {
           res.setStatus(403);

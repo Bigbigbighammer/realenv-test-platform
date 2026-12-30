@@ -23,7 +23,10 @@ class ApprovalService {
   private final PlanService plans;
   private final Clock clock;
 
-  ApprovalService(Store store, PlanService plans, Clock clock) {
+  private final ProjectService projects;
+
+  ApprovalService(Store store, PlanService plans, Clock clock, ProjectService projects) {
+    this.projects = projects;
     this.store = store;
     this.plans = plans;
     this.clock = clock;
@@ -33,7 +36,7 @@ class ApprovalService {
   Map<String, String> register(String project, Environment env) {
     if (!"SIM".equals(env.kind())
         || !"none".equals(env.secretRef())
-        || !Map.of("adapter", ADAPTER).equals(env.policy())
+        || !allowed(env.policy())
         || env.name() == null
         || env.name().isBlank()
         || env.name().length() > 160) throw Fault.bad("仅支持本地文件服务模拟环境，无需凭据");
@@ -45,7 +48,8 @@ class ApprovalService {
             project,
             env.name());
     if (!found.isEmpty()) {
-      requireEnvironment(project, found.get(0));
+      if (!adapter(project, found.get(0)).equals(env.policy().get("adapter")))
+        throw Fault.conflict("环境名称重复");
       return Map.of("id", found.get(0));
     }
     String id = store.id();
@@ -61,18 +65,21 @@ class ApprovalService {
     return Map.of("id", id);
   }
 
-  private void requireEnvironment(String project, String id) {
+  private boolean allowed(Map<String, String> policy) {
+    return Map.of("adapter", ADAPTER).equals(policy) || Map.of("adapter", LAB).equals(policy);
+  }
+
+  private String adapter(String project, String id) {
     var env =
         store.one(
-            "select kind,policy,secret_ref from environment where project_id=? and id=?",
+            "select policy from environment where project_id=? and id=? and kind='SIM' and"
+                + " secret_ref='none'",
             project,
             id);
-    if (!"SIM".equals(env.get("kind"))
-        || !"none".equals(env.get("secret_ref"))
-        || !store
-            .read(env.get("policy"))
-            .equals(store.mapper.valueToTree(Map.of("adapter", ADAPTER))))
-      throw Fault.conflict("模拟环境不匹配");
+    var policy = store.read(env.get("policy"));
+    String adapter = policy.path("adapter").asText();
+    if (policy.size() != 1 || !allowed(Map.of("adapter", adapter))) throw Fault.conflict("隔离环境不可用");
+    return adapter;
   }
 
   List<?> environments(String project) {
@@ -85,34 +92,47 @@ class ApprovalService {
         .stream()
         .filter(
             row ->
-                store
-                    .read(row.get("policy"))
-                    .equals(store.mapper.valueToTree(Map.of("adapter", ADAPTER))))
+                allowed(Map.of("adapter", store.read(row.get("policy")).path("adapter").asText())))
         .map(
-            row ->
-                Map.of(
-                    "id",
-                    row.get("id"),
-                    "name",
-                    row.get("name"),
-                    "kind",
-                    "SIM",
-                    "actions",
-                    ACTIONS,
-                    "identity",
-                    IDENTITY,
-                    "limit",
-                    LIMIT))
+            row -> {
+              String adapter = store.read(row.get("policy")).path("adapter").asText();
+              boolean lab = LAB.equals(adapter);
+              return Map.of(
+                  "id",
+                  row.get("id"),
+                  "name",
+                  row.get("name"),
+                  "kind",
+                  "SIM",
+                  "adapter",
+                  adapter,
+                  "actions",
+                  ACTIONS,
+                  "identity",
+                  IDENTITY,
+                  "limit",
+                  lab ? LAB_LIMIT : LIMIT,
+                  "samples",
+                  lab ? SAMPLES : IDENTITY.samples());
+            })
         .toList();
+  }
+
+  boolean lab(String approval) {
+    return !store
+        .db
+        .queryForList("select approval_id from lab_approval where approval_id=?", approval)
+        .isEmpty();
   }
 
   @Transactional
   Approval apply(Request request) {
-    validate(request);
     String project = plans.projectOf(request.planId());
     plans.lockActive(request.planId());
-    requireEnvironment(project, request.envId());
-    select(plans.detail(request.planId()), request.scope());
+    boolean lab = LAB.equals(adapter(project, request.envId()));
+    validate(request, lab);
+    var scenarios = select(plans.detail(request.planId()), request.scope());
+    checkLoad(request, scenarios);
     Instant start = request.startsAt().truncatedTo(ChronoUnit.MILLIS);
     Instant end = request.expiresAt().truncatedTo(ChronoUnit.MILLIS);
     if (!end.isAfter(clock.instant()) || !end.isAfter(start)) throw Fault.bad("申请时间范围无效或已过期");
@@ -130,6 +150,11 @@ values(?,?,?,?,?,?,?,?,'local','PENDING')
         store.json(request.budget()),
         LocalDateTime.ofInstant(start, ZoneOffset.UTC),
         LocalDateTime.ofInstant(end, ZoneOffset.UTC));
+    if (lab)
+      store.db.update(
+          "insert into lab_approval(approval_id,load_spec) values(?,?)",
+          id,
+          store.json(request.load()));
     audit(project, "local", "APPLY", id, Map.of("planId", request.planId()));
     return get(id);
   }
@@ -138,10 +163,29 @@ values(?,?,?,?,?,?,?,?,'local','PENDING')
     return read(id, false);
   }
 
+  Approval forReview(String id) {
+    Approval approval = get(id);
+    projects.requireReviewer(plans.projectOf(approval.snapshot().planId()));
+    return approval;
+  }
+
+  Object inspect(String id) {
+    Approval approval = forReview(id);
+    return Map.of(
+        "status",
+        approval.status(),
+        "snapshot",
+        approval.snapshot(),
+        "engine",
+        lab(id) ? "JMETER_LOOPBACK" : "SIMULATION");
+  }
+
   private Approval read(String id, boolean lock) {
     var rows =
         store.db.query(
-            "select * from approval where id=?" + (lock ? " for update" : ""),
+            "select a.*,(select load_spec from lab_approval where approval_id=a.id) as load_spec"
+                + " from approval a where a.id=?"
+                + (lock ? " for update" : ""),
             this::mapApproval,
             id);
     if (rows.isEmpty()) throw new Fault(404, "NOT_FOUND", "审批单不存在");
@@ -157,7 +201,10 @@ values(?,?,?,?,?,?,?,?,'local','PENDING')
             store.mapper.convertValue(store.read(r.getString("scope")), Scope.class),
             store.mapper.convertValue(store.read(r.getString("budget")), Budget.class),
             r.getObject("starts_at", LocalDateTime.class).toInstant(ZoneOffset.UTC),
-            r.getObject("expires_at", LocalDateTime.class).toInstant(ZoneOffset.UTC));
+            r.getObject("expires_at", LocalDateTime.class).toInstant(ZoneOffset.UTC),
+            r.getString("load_spec") == null
+                ? null
+                : store.mapper.convertValue(store.read(r.getString("load_spec")), Load.class));
     String status = r.getString("status");
     if (!"REJECTED".equals(status) && !clock.instant().isBefore(snapshot.expiresAt()))
       status = "EXPIRED";
@@ -167,10 +214,10 @@ values(?,?,?,?,?,?,?,?,'local','PENDING')
   List<Approval> list(String project) {
     return store.db.query(
         """
-        select a.* from approval a join environment e on e.id=a.env_id
-        where e.project_id=? and e.kind='SIM' and e.secret_ref='none'
-        order by a.created_at desc,a.id
-        """,
+select a.*,(select load_spec from lab_approval where approval_id=a.id) as load_spec from approval a join environment e on e.id=a.env_id
+where e.project_id=? and e.kind='SIM' and e.secret_ref='none'
+order by a.created_at desc,a.id
+""",
         this::mapApproval,
         project);
   }
@@ -185,6 +232,7 @@ values(?,?,?,?,?,?,?,?,'local','PENDING')
     Approval approval = read(id, true);
     Request request = approval.snapshot();
     String project = plans.projectOf(request.planId());
+    projects.requireReviewer(project);
     if (!"reviewer".equals(actor)) {
       throw new Denied(audit(project, actor, "REVIEW_DENIED", id, Map.of()));
     }
@@ -197,7 +245,7 @@ values(?,?,?,?,?,?,?,?,'local','PENDING')
         };
     if ("APPROVED".equals(status)) {
       plans.lockActive(request.planId());
-      requireEnvironment(project, request.envId());
+      checkAdapter(project, id, request);
     }
     int updated =
         store.db.update(
@@ -221,6 +269,12 @@ values(?,?,?,?,?,?,?,?,'local','PENDING')
     }
   }
 
+  private void checkAdapter(String project, String id, Request request) {
+    boolean lab = lab(id);
+    if (lab != LAB.equals(adapter(project, request.envId()))) throw Fault.conflict("执行环境发生变化");
+    validate(request, lab);
+  }
+
   Request authorize(String id, String planId, String project) {
     Approval approval = read(id, true);
     Request request = approval.snapshot();
@@ -228,8 +282,7 @@ values(?,?,?,?,?,?,?,?,'local','PENDING')
         || !request.planId().equals(planId)
         || clock.instant().isBefore(request.startsAt())) throw Fault.conflict("审批未通过、计划不匹配或不在授权时窗");
     plans.lockActive(planId);
-    requireEnvironment(project, request.envId());
-    validate(request);
+    checkAdapter(project, id, request);
     return request;
   }
 

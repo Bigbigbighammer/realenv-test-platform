@@ -14,14 +14,23 @@ class PlanningJobService {
   private final ProjectService projects;
 
   private final RequestKeys keys;
+  private final KnowledgeService knowledge;
 
-  PlanningJobService(Store store, ProjectService projects, RequestKeys keys) {
+  PlanningJobService(
+      Store store, ProjectService projects, RequestKeys keys, KnowledgeService knowledge) {
+    this.knowledge = knowledge;
     this.keys = keys;
     this.store = store;
     this.projects = projects;
   }
 
-  record Request(String versionId, String strategy, Boolean useKnowledge) {}
+  @com.fasterxml.jackson.annotation.JsonInclude(
+      com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+  record Request(String versionId, String strategy, Boolean useKnowledge, List<String> entryIds) {
+    Request(String versionId, String strategy, Boolean useKnowledge) {
+      this(versionId, strategy, useKnowledge, null);
+    }
+  }
 
   List<Map<String, Object>> list(String project) {
     return store.db.queryForList(
@@ -35,12 +44,15 @@ order by created_at desc,id
   @Transactional
   Object enqueue(String project, String key, Request request) {
     if (!Set.of("A", "B", "C").contains(Objects.toString(request.strategy, ""))
-        || !Boolean.FALSE.equals(request.useKnowledge))
-      throw Fault.bad("请选择 A/B/C 组，关闭经验检索并提供有效幂等键");
+        || request.useKnowledge() == null
+        || (request.useKnowledge() && !"C".equals(request.strategy()))
+        || (!request.useKnowledge() && request.entryIds() != null))
+      throw Fault.bad("请选择 A/B/C 组，只有 C 组支持显式选择经验");
     String config = store.json(request);
     var submission = keys.lock(project, "plan", key, config);
     var replay = keys.replay(submission);
     if (replay != null) return replay;
+    if (request.useKnowledge()) knowledge.approved(project, request.entryIds());
     projects.requireReadyVersion(project, request.versionId(), !"B".equals(request.strategy()));
     String id = store.id();
     var ack = Map.of("jobId", id, "status", "QUEUED");

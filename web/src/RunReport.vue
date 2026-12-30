@@ -1,0 +1,271 @@
+<script setup>
+import { computed, onMounted, ref } from 'vue'
+import { request } from './planning.js'
+const props = defineProps({
+  project: String,
+  plan: Object,
+  run: Object,
+  history: Array,
+  approvals: Array,
+})
+const report = ref(null)
+const baseline = ref('')
+const prior = ref(null)
+const error = ref('')
+const busy = ref(false)
+const action = ref('')
+const note = ref('')
+const candidate = ref('')
+const entries = ref([])
+const chosen = ref('')
+const adopted = ref(true)
+const detected = ref(false)
+const feedback = ref('')
+const saved = ref(false)
+const labels = { PASS: '通过', FAIL: '失败', INSUFFICIENT: '证据不足', SKIPPED: '跳过' }
+const actual = (data) => data?.results.find((row) => row.actual?.summary)?.actual
+const batch = computed(() => actual(report.value))
+const snapshot = (run) => props.approvals.find((a) => a.id === run.approvalId)?.snapshot
+const approved = computed(() => snapshot(props.run))
+const matches = computed(() =>
+  props.history.filter((item) => {
+    const other = snapshot(item)
+    const current = approved.value
+    return (
+      other &&
+      current &&
+      item.runId !== props.run.runId &&
+      item.status === 'COMPLETED' &&
+      other.envId === current.envId &&
+      other.mode === current.mode &&
+      JSON.stringify(other.load) === JSON.stringify(current.load) &&
+      JSON.stringify(other.scope.routes) === JSON.stringify(current.scope.routes)
+    )
+  }),
+)
+const metrics = {
+  count: '采样数',
+  errors: '断言错误数',
+  errorRate: '错误率',
+  meanMs: '平均 ms',
+  p95Ms: 'P95 ms',
+  throughput: '每秒采样',
+  durationMs: '耗时 ms',
+}
+const value = (data, key) => (key === 'errorRate' ? (data[key] * 100).toFixed(2) + '%' : data[key])
+function delayed(data) {
+  const stages = approved.value?.load?.stages
+  return stages && data.durationMs > 2000 * stages.reduce((sum, s) => sum + s.durationSeconds, 0)
+}
+async function perform(fn) {
+  busy.value = true
+  error.value = ''
+  try {
+    await fn()
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    busy.value = false
+  }
+}
+async function compare() {
+  prior.value = null
+  if (baseline.value)
+    prior.value = actual(await request('runs/' + baseline.value + '/report'))?.summary
+}
+async function download(kind, id) {
+  const response = await fetch('/api/v1/evidence/' + id, { headers: { 'X-RealEnv': 'workbench' } })
+  if (!response.ok) throw Error('无法取得证据')
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(await response.blob())
+  a.download = props.run.runId + '.' + (kind === 'summary' ? 'json' : kind)
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+}
+async function submit() {
+  const result = await request('knowledge', {
+    runId: props.run.runId,
+    action: action.value,
+    evidenceIds: Object.values(batch.value.files),
+    content: { note: note.value },
+  })
+  candidate.value = result.id
+}
+async function record() {
+  await request('knowledge/' + chosen.value + '/feedback', {
+    runId: props.run.runId,
+    adopted: adopted.value,
+    detected: detected.value,
+    reason: feedback.value,
+  })
+  saved.value = true
+}
+onMounted(() =>
+  perform(async () => {
+    report.value = await request('runs/' + props.run.runId + '/report')
+    entries.value = (await request('projects/' + props.project + '/knowledge')).items
+  }),
+)
+</script>
+<template>
+  <section class="report">
+    <h3>隔离验证报告</h3>
+    <p v-if="error" role="alert">{{ error }}</p>
+    <template v-if="report">
+      <p>已判定 {{ report.verified }} / {{ report.applicable }} 条 · 仅适用于本机样例</p>
+      <div v-for="row in report.results" :key="row.caseId" class="result">
+        <code>{{ plan.cases.find((c) => c.id === row.caseId)?.code }}</code>
+        <strong :class="row.verdict">{{ labels[row.verdict] }}</strong>
+        <span>
+          {{ row.reason }}
+          <template v-if="row.actual?.limitMs">
+            · {{ row.actual.visibleDelayMs ?? '未观测' }} / {{ row.actual.limitMs }} ms
+          </template>
+        </span>
+      </div>
+      <template v-if="batch">
+        <h4>批次指标与原始证据</h4>
+        <select
+          v-if="matches.length"
+          aria-label="对比批次"
+          v-model="baseline"
+          :disabled="busy"
+          @change="perform(compare)"
+        >
+          <option value="">选择同方案对比批次</option>
+          <option v-for="item in matches" :key="item.runId" :value="item.runId">
+            {{ item.runId.slice(0, 8) }} · {{ snapshot(item).scope.samples[0] }}
+          </option>
+        </select>
+        <p v-if="delayed(batch.summary) || (prior && delayed(prior))" role="alert">
+          实测耗时超过计划两倍。请检查采样间隔并重新测试。
+        </p>
+        <table>
+          <thead>
+            <tr>
+              <th>指标</th>
+              <th>当前</th>
+              <th v-if="prior">对比</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="(label, key) in metrics" :key="key">
+              <td>{{ label }}</td>
+              <td>{{ value(batch.summary, key) }}</td>
+              <td v-if="prior">{{ value(prior, key) }}</td>
+            </tr>
+          </tbody>
+        </table>
+        <button
+          v-for="(id, kind) in batch.files"
+          :key="kind"
+          :disabled="busy"
+          @click="perform(() => download(kind, id))"
+        >
+          下载 {{ kind }}
+        </button>
+        <p>在项目根目录导出可编辑报告。需要模型建议时追加 --ai。</p>
+        <code>
+          python planner/lab_report.py {{ run.runId
+          }}{{ baseline ? ' --baseline ' + baseline : '' }}
+        </code>
+        <details>
+          <summary>提交复测经验</summary>
+          <form @submit.prevent="perform(submit)" v-if="!candidate">
+            <input v-model.trim="action" required maxlength="160" placeholder="适用操作" />
+            <textarea
+              v-model.trim="note"
+              required
+              maxlength="500"
+              placeholder="根据本批次证据填写经验，不要包含敏感信息"
+            ></textarea>
+            <button :disabled="busy">提交审核</button>
+          </form>
+          <p v-else>
+            请审核人执行
+            <code>python tools/review.py {{ candidate }} --project {{ project }}</code>
+          </p>
+        </details>
+        <details v-if="entries.length">
+          <summary>已审核经验与反馈</summary>
+          <form @submit.prevent="perform(record)">
+            <select v-model="chosen" required @change="saved = false">
+              <option value="">选择经验</option>
+              <option v-for="e in entries" :key="e.id" :value="e.id">
+                {{ e.action }} · {{ e.note }}
+              </option>
+            </select>
+            <label>
+              <input type="checkbox" v-model="adopted" />
+              已采用
+            </label>
+            <label>
+              <input type="checkbox" v-model="detected" />
+              发现问题
+            </label>
+            <input v-model.trim="feedback" required maxlength="500" placeholder="反馈依据" />
+            <button :disabled="busy || saved">{{ saved ? '已记录' : '记录反馈' }}</button>
+          </form>
+        </details>
+      </template>
+    </template>
+  </section>
+</template>
+<style scoped>
+.report {
+  margin-top: 20px;
+  border-top: 1px solid #dae3ee;
+  overflow-wrap: anywhere;
+  color: #304359;
+}
+.result {
+  display: grid;
+  grid-template-columns: 85px 85px 1fr;
+  gap: 10px;
+  padding: 8px 0;
+}
+.PASS {
+  color: #087559;
+}
+.FAIL,
+[role='alert'] {
+  color: #ba3926;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+td,
+th {
+  padding: 7px;
+  text-align: right;
+  border-bottom: 1px solid #e4ebf3;
+}
+td:first-child,
+th:first-child {
+  text-align: left;
+}
+button,
+select,
+input,
+textarea {
+  padding: 7px;
+  border: 1px solid #d1dce8;
+  border-radius: 6px;
+  margin: 6px 6px 0 0;
+  max-width: 100%;
+  background: white;
+}
+button,
+summary {
+  cursor: pointer;
+  color: #1456b9;
+}
+details {
+  margin: 14px 0;
+}
+form {
+  display: grid;
+}
+</style>

@@ -1,10 +1,10 @@
 # RealEnv · 真实环境自动化测试平台
 
-用一套 Web 项目资料生成有原文依据的测试计划。当前可在本机完成资料导入、异步 A/B/C 规划、结构化用例生成与导出、覆盖审阅、暂缓、发布和历史版本查询。此阶段不执行被测系统的操作。
+用一套 Web 项目资料生成有原文依据的测试计划。当前可在本机完成资料导入、异步 A/B/C 规划、结构化用例生成与导出、覆盖审阅、暂缓、发布和历史版本查询。已支持在本机文件样例中使用 JMeter 和 Playwright 采样、比对报告与复用已审核经验。
 
 ## 本地运行
 
-依赖 JDK 17、Maven 3.9、Python 3.11 和 Node.js 22.12+ 或 24。请从项目根目录执行。Windows PowerShell 下使用以下命令。
+依赖 JDK 17、Maven 3.9、Python 3.11、PostgreSQL 18 和 Node.js 22.12+ 或 24。启动前将 PostgreSQL 的 bin 加入 PATH 或设置 PG_BIN。已有 H2 数据请先按[迁移与隔离验证指南](docs/local-lab.md)备份并迁移。请从项目根目录执行。Windows PowerShell 下使用以下命令。
 
 ```powershell
 python -m venv .venv
@@ -85,11 +85,13 @@ mvn -f control/pom.xml package
 | control | Spring Boot、持久化、幂等任务和计划发布 | 18080 |
 | planner | FastAPI、LangGraph 候选检索、语义规划与用例校验 | 18081 |
 
-启动器每次生成工作台、内部规划和审核三枚临时凭证。终端审核凭据位于 Git 忽略的 `.local/review.token`，正常退出时清除。能读取该文件的本机用户可以扮演审核人，仅供受信任的本地模拟，不能证明两人独立审批。不要对公网开放端口或上传含凭据、个人信息的材料。原文和计划默认保存在 `control/.data/` 下的 H2 文件中，已从 Git 排除。
+启动器每次为工作台、内部规划、执行器和审核端生成独立的临时凭证。终端审核凭据位于 Git 忽略的 `.local/review.token`，正常退出时清除。能读取该文件的本机用户可以扮演审核人，仅供受信任的本地模拟，不能证明两人独立审批。不要对公网开放端口或上传含凭据、个人信息的材料。原文、计划、审核和证据默认保存在项目专用 PostgreSQL 实例中，数据与本地凭据均从 Git 排除。
 
-升级本地 H2 时先停止工作台并备份 `control/.data/`，重新打包并启动。[启动脚本](control/src/main/resources/schema.sql) 用 `CREATE TABLE IF NOT EXISTS` 增加环境、审批、批次、范围、预算和审计六张表，保留已有数据。回退可使用旧版本程序和备份。
+## 隔离执行、报告与经验复用
 
-使用 MySQL 时先在独立空库执行 [建表脚本](contracts/schema.mysql.sql)，会话使用 UTC。以环境变量设置 `SPRING_PROFILES_ACTIVE=mysql`、`REALENV_DB_URL`、`REALENV_DB_USER`、`REALENV_DB_PASSWORD` 后启动。已有完整 MySQL 建表脚本的数据库不需要新增表。MySQL 完整应用链路仍需独立验证。
+项目实例只监听 127.0.0.1 的 15432 端口。设置 JMETER_HOME 后启动工作台，在执行预检选择 JMeter 本机隔离样例，可进行功能验证和只读分级负载。查看[配置、迁移、权限及测试命令](docs/local-lab.md)。旧审批继续使用本地模拟。
+
+工作台支持逐条判定、批次对比、原始证据下载和经验审核。通过 `python planner/lab_report.py <批次编号>` 导出复核草稿，追加 `--ai` 可请求模型分析。只在本机隔离样例上执行，正式实验另行复核。
 
 ## 测试
 
@@ -103,9 +105,9 @@ npm.cmd --prefix web run build
 
 ## 实现边界
 
-[OpenAPI](contracts/openapi.json) 描述目标系统。已接入 01、03–15、22、25、26 的基础路径。03 和 10–15 限本地模拟，08 仅支持 DEFER，确认需先补充原文再生成。列表尚无分页，26 可列出 SOURCE、PLAN、JOB、ENV、APPROVAL 和 RUN。重启时仅自动恢复未完成的 A 组规划任务。执行中的模型任务会标记为中断，避免重复计费。
+[OpenAPI](contracts/openapi.json) 描述目标系统。01–26 均有本机实现。02 限本机角色，08 支持暂缓或确认 A 组原文预期候选，执行限本机模拟及隔离样例。列表尚无分页，26 可列出 SOURCE、PLAN、JOB、ENV、APPROVAL 和 RUN。重启时仅自动恢复未完成的 A 组规划任务。执行中的模型任务会标记为中断，避免重复计费。
 
-后续开发包括结构化冲突复核、真实用户与角色授权、执行审批、JMeter 与 Playwright 执行、观测报告和经验库。真实生产仅考虑授权只读验证，主动压测与隔离实验限自建环境。
+生产身份接入及真实环境的验证尚待独立实施。真实生产仅考虑授权只读验证，主动压测与隔离实验限自建环境。
 
 ## 维护与验证
 

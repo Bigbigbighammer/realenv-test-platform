@@ -38,10 +38,15 @@ export async function request(path, body, headers = {}) {
   return data
 }
 
-export async function createPlan(project, versionId, strategy) {
+export async function createPlan(project, versionId, strategy, entryIds = []) {
   const ack = await request(
     'projects/' + project + '/plans',
-    { versionId, strategy, useKnowledge: false },
+    {
+      versionId,
+      strategy,
+      useKnowledge: entryIds.length > 0,
+      ...(entryIds.length ? { entryIds } : {}),
+    },
     { 'Idempotency-Key': crypto.randomUUID() },
   )
   const until = Date.now() + 300000

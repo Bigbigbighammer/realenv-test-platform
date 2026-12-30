@@ -6,6 +6,16 @@ jobs:
   planning:
     runs-on: ubuntu-latest
     timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_DB: realenv
+          POSTGRES_USER: realenv
+          POSTGRES_PASSWORD: "${{ github.run_id }}-${{ github.run_attempt }}"
+        ports:
+          - 5432:5432
+        options: --health-cmd "pg_isready -U realenv" --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
         with:
@@ -27,6 +37,10 @@ jobs:
       - run: mvn -B -ntp -f control/pom.xml package
       - run: npm --prefix web ci && npm --prefix web run format:check && npm --prefix web run build
       - name: Verify end-to-end publication
+        env:
+          REALENV_DB_URL: jdbc:postgresql://127.0.0.1:5432/realenv
+          REALENV_DB_USER: realenv
+          REALENV_DB_PASSWORD: "${{ github.run_id }}-${{ github.run_attempt }}"
         run: |
           python tools/dev.py > /tmp/realenv.log 2>&1 &
           server=$!

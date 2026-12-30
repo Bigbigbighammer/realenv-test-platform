@@ -31,15 +31,18 @@ class PlanningWorker {
           "MISSING_SOURCES");
   private final Store store;
   private final PlanWriter writer;
+  private final KnowledgeService knowledge;
   private final RestClient planner;
 
   PlanningWorker(
       Store store,
       PlanWriter writer,
+      KnowledgeService knowledge,
       @Value("${planner.url}") String url,
       @Value("${service.token}") String token) {
     this.store = store;
     this.writer = writer;
+    this.knowledge = knowledge;
     var factory = new SimpleClientHttpRequestFactory();
     factory.setConnectTimeout(3000);
     factory.setReadTimeout(270_000);
@@ -119,7 +122,14 @@ class PlanningWorker {
                     store.read(r.getString("locator")).path("path").asText()),
             version,
             strategy);
-    var work = Map.of("jobId", id, "versionId", version, "units", units, "config", config);
+    var work =
+        new java.util.HashMap<String, Object>(
+            Map.of("jobId", id, "versionId", version, "units", units, "config", config));
+    if (config.path("useKnowledge").asBoolean()) {
+      var ids = new java.util.ArrayList<String>();
+      config.path("entryIds").forEach(item -> ids.add(item.asText()));
+      work.put("knowledge", knowledge.approved(project, ids));
+    }
     JsonNode draft =
         planner.post().uri("/internal/v1/plan-drafts").body(work).retrieve().body(JsonNode.class);
     if (draft == null

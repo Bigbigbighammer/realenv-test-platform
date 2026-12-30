@@ -18,8 +18,16 @@ class Plans {
   }
 
   @PostMapping("/{id}/issues/{issueId}/resolve")
-  PlanService.Detail defer(
+  PlanService.Detail resolve(
       @PathVariable String id, @PathVariable String issueId, @RequestBody JsonNode body) {
+    if ("CONFIRM".equals(body.path("decision").asText()))
+      return plans.confirm(
+          id,
+          issueId,
+          revision(body),
+          body.path("sourceId").asText(),
+          body.path("expected").path("text").asText(),
+          body.path("reason").asText());
     return plans.defer(
         id,
         issueId,

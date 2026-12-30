@@ -55,8 +55,8 @@ class Simulations {
   }
 
   @GetMapping("/approvals/{id}")
-  ApprovalService.Approval approval(@PathVariable String id) {
-    return approvals.get(id);
+  ApprovalService.Approval approval(@PathVariable String id, @RequestAttribute String actor) {
+    return "reviewer".equals(actor) ? approvals.forReview(id) : approvals.get(id);
   }
 
   @PostMapping("/runs")

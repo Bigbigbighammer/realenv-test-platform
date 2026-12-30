@@ -22,7 +22,14 @@ class Unit(BaseModel):
 
 class Config(BaseModel):
     strategy: Strategy
-    useKnowledge: Literal[False] = False
+    useKnowledge: bool = False
+
+
+class Hint(BaseModel):
+    id: Text
+    revision: int
+    action: Text
+    note: str = Field(min_length=1, max_length=500)
 
 
 class Work(BaseModel):
@@ -30,6 +37,7 @@ class Work(BaseModel):
     versionId: str
     config: Config
     units: list[Unit] = Field(min_length=1, max_length=32)
+    knowledge: list[Hint] = Field(default_factory=list, max_length=5)
 
 
 class StrictOutput(BaseModel):

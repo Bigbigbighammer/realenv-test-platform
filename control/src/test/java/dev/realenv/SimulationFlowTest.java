@@ -2,7 +2,7 @@ package dev.realenv;
 
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.when;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -20,7 +20,9 @@ import org.springframework.test.web.servlet.MockMvc;
     properties = {
       "spring.datasource.url=jdbc:h2:mem:simulation;MODE=MySQL;DATABASE_TO_LOWER=TRUE",
       "REALENV_USER_TOKEN=test-user",
-      "REALENV_REVIEWER_TOKEN=test-reviewer"
+      "REALENV_REVIEWER_TOKEN=test-reviewer",
+      "REALENV_MEMBER_ID=guest",
+      "REALENV_MEMBER_TOKEN=test-guest"
     })
 @AutoConfigureMockMvc
 class SimulationFlowTest {
@@ -32,6 +34,9 @@ class SimulationFlowTest {
   @Autowired PlanService plans;
   @Autowired ApprovalService approvals;
   @Autowired RunService runs;
+  @Autowired LabService lab;
+  @Autowired ReportService reports;
+  @Autowired KnowledgeService knowledge;
   private final Instant start = Instant.parse("2026-06-01T07:00:00Z");
   private String plan;
   private String project;
@@ -145,6 +150,149 @@ class SimulationFlowTest {
 
   private String launch() throws Exception {
     return send("test-user", "/runs", approved(), 202).path("runId").asText();
+  }
+
+  @Test
+  void loadRequiresCompleteReadOnlyScenariosAndBoundedWeights() throws Exception {
+    input.put("mode", "LOAD");
+    input.set(
+        "load",
+        store.read(
+            """
+            {"stages":[{"durationSeconds":2,"targetRps":1,"concurrency":1}],
+            "weights":{"sample":100},"isolationRef":"loopback","stopRules":{"errors":1}}
+            """));
+    var request = store.mapper.treeToValue(input, SimulationPolicy.Request.class);
+    var read =
+        List.of(new SimulationPolicy.Scenario("sample", List.of("GET /files/{id}/download"), true));
+    SimulationPolicy.validate(request, true);
+    SimulationPolicy.checkLoad(request, read);
+    assertThatThrownBy(() -> SimulationPolicy.validate(request, false)).isInstanceOf(Fault.class);
+    assertThatThrownBy(
+            () ->
+                SimulationPolicy.checkLoad(
+                    request,
+                    List.of(new SimulationPolicy.Scenario("sample", List.of("POST /files"), true))))
+        .isInstanceOf(Fault.class);
+    input.withObject("/load/weights").put("sample", 99);
+    assertThatThrownBy(
+            () ->
+                SimulationPolicy.checkLoad(
+                    store.mapper.treeToValue(input, SimulationPolicy.Request.class), read))
+        .isInstanceOf(Fault.class);
+    input.withObject("/load/weights").put("sample", 100);
+    input.withObject("/budget").put("maxRequests", 1);
+    assertThatThrownBy(
+            () ->
+                SimulationPolicy.checkLoad(
+                    store.mapper.treeToValue(input, SimulationPolicy.Request.class), read))
+        .isInstanceOf(Fault.class);
+  }
+
+  @Test
+  void labRejectsStaleOwnersAndDuplicatesAndPreservesStop() throws Exception {
+    var env =
+        approvals.register(
+            project,
+            new ApprovalService.Environment(
+                "lab", "SIM", Map.of("adapter", "jmeter-local-v1"), "none"));
+    input.put("envId", env.get("id"));
+    String id = launch();
+    var lease = lab.lease(id, new LabService.Lease("worker", 1));
+    assertThat(lease.get("stop")).isEqualTo(false);
+    assertThatThrownBy(() -> lab.lease(id, new LabService.Lease("other", 1)))
+        .isInstanceOf(Fault.class);
+    String caseId = plans.detail(plan).cases().get(0).path("id").asText();
+    var upload = new LabService.Permit("worker", 0, caseId, "POST /files", 10);
+    assertThat(
+            lab.admit(id, new LabService.Permit("worker", 0, caseId, "GET /files/{id}/preview", 1)))
+        .isEqualTo("STOP");
+    assertThat(lab.admit(id, upload)).isEqualTo("ALLOW");
+    assertThat(lab.admit(id, upload)).isEqualTo("STOP");
+    assertThat(runs.get(id).inflight()).isOne();
+    runs.stop(id, new RunService.Stop("stop"));
+    lab.release(id, "worker", 0, false);
+    lab.release(id, "worker", 0, false);
+    assertThat(runs.get(id).inflight()).isZero();
+    assertThat(
+            lab.admit(id, new LabService.Permit("worker", 1, caseId, "GET /files/{id}/preview", 1)))
+        .isEqualTo("STOP");
+    assertThat(runs.get(id).usedCount()).isOne();
+    assertThat(reports.report(id).get("verified")).isEqualTo(0);
+  }
+
+  @Test
+  void knowledgeRequiresReviewAndEvidenceFromTheSameRun() throws Exception {
+    var env =
+        approvals.register(
+            project,
+            new ApprovalService.Environment(
+                "lab", "SIM", Map.of("adapter", "jmeter-local-v1"), "none"));
+    input.put("envId", env.get("id"));
+    String id = launch();
+    lab.lease(id, new LabService.Lease("worker", 1));
+    var data = store.read("{\"jtl\":\"local sample\",\"cleaned\":true}");
+    var event = new LabService.Event(id, "worker", 1, 1, "FAILED", data);
+    assertThat(lab.record(id, event)).isTrue();
+    assertThat(lab.record(id, event)).isFalse();
+    var note = Map.of("note", "verify preview");
+    assertThatThrownBy(
+            () ->
+                knowledge.submit(
+                    new KnowledgeService.Candidate(id, "preview", List.of("missing"), note)))
+        .isInstanceOf(Fault.class);
+    var entry =
+        knowledge.submit(
+            new KnowledgeService.Candidate(
+                id, "preview", List.of(reports.links(id).get("jtl")), note));
+    assertThat(knowledge.search(project, "")).isEmpty();
+    var scope = Map.of("projectId", project);
+    var approve = new KnowledgeService.Review("APPROVE", "checked", scope);
+    assertThatThrownBy(() -> knowledge.review(entry.id(), "local", approve))
+        .isInstanceOf(Fault.class);
+    knowledge.review(entry.id(), "reviewer", approve);
+    assertThat(knowledge.search(project, "preview")).hasSize(1);
+    assertThat(knowledge.search("another", "")).isEmpty();
+    knowledge.feedback(entry.id(), new KnowledgeService.Feedback(id, true, true, "retest"));
+    knowledge.review(
+        entry.id(), "reviewer", new KnowledgeService.Review("DISABLE", "obsolete", scope));
+    assertThat(knowledge.search(project, "")).isEmpty();
+  }
+
+  @Test
+  void scopedMembersCannotReadOtherProjectsOrGrantRoles() throws Exception {
+    var path = "/api/v1/projects/" + project + "/resources?kind=PLAN";
+    var grant = "/projects/" + project + "/members";
+    var viewer = Map.of("userId", "guest", "role", "VIEWER");
+    assertThat(
+            mvc.perform(get(path).header("Authorization", "Bearer test-guest"))
+                .andReturn()
+                .getResponse()
+                .getStatus())
+        .isEqualTo(403);
+    send("test-user", grant, viewer, 201);
+    assertThat(
+            mvc.perform(get(path).header("Authorization", "Bearer test-guest"))
+                .andReturn()
+                .getResponse()
+                .getStatus())
+        .isEqualTo(200);
+    assertThat(
+            mvc.perform(
+                    get(path.replace(project, store.id()))
+                        .header("Authorization", "Bearer test-guest"))
+                .andReturn()
+                .getResponse()
+                .getStatus())
+        .isEqualTo(403);
+    assertThat(
+            mvc.perform(post("/api/v1" + grant).header("Authorization", "Bearer test-guest"))
+                .andReturn()
+                .getResponse()
+                .getStatus())
+        .isEqualTo(403);
+    send("test-user", grant, Map.of("userId", "reviewer", "role", "VIEWER"), 201);
+    send("test-reviewer", REVIEW.formatted(apply()), YES, 403);
   }
 
   @Test

@@ -123,11 +123,65 @@ class PlanService {
   }
 
   @Transactional
+  public Detail confirm(
+      String id, String issueId, int revision, String source, String expected, String reason) {
+    lockDraft(id, revision);
+    if (reason.isBlank() || reason.length() > 500 || expected.isBlank())
+      throw Fault.bad("确认时需要预期和理由");
+    var row =
+        store.one(
+            """
+            select c.fixture,u.content from test_case c join review_issue i on i.id=c.id
+            join source_unit u on u.id=i.left_id and u.version_id=i.version_id
+            where c.plan_id=? and c.id=? and u.id=? and c.status='PENDING' and i.status='OPEN'
+            """,
+            id,
+            issueId,
+            source);
+    var item = (ObjectNode) store.read(row.get("fixture"));
+    // Only a precomputed alternative anchored in this draft can become executable.
+    if (!row.get("content").toString().contains(expected)) throw Fault.bad("未找到原文依据");
+    var choice = item.path("alternatives").findValues("text");
+    if (choice.size() < 2) throw Fault.bad("请修订资料后重新生成");
+    var check =
+        java.util.stream.StreamSupport.stream(item.path("alternatives").spliterator(), false)
+            .filter(a -> a.path("text").asText().equals(expected))
+            .findFirst()
+            .orElseThrow(() -> Fault.bad("请选择原文预期"))
+            .path("assertion");
+    item.put("expected", expected)
+        .put("issue", "")
+        .put("reviewReason", reason.strip())
+        .set("assertion", check);
+    store.db.update(
+        "update test_case set fixture=?,status='READY' where id=?", store.json(item), issueId);
+    store.db.update("update criterion_case set valid=true where case_id=?", issueId);
+    int enabled =
+        store.db.update(
+            """
+            update assertion set metric=?,operator=?,expected=?,enabled=true
+            where source_id=? and step_id in (select id from case_step where case_id=?)
+            """,
+            check.path("metric").asText(),
+            check.path("operator").asText(),
+            store.json(check.get("value")),
+            source,
+            issueId);
+    if (enabled != 1) throw Fault.conflict("断言无法唯一定位");
+    store.db.update(
+        "update review_issue set status='CONFIRMED',decision=?,reviewer_id='local' where id=?",
+        reason.strip(),
+        issueId);
+    store.db.update("update plan_version set revision=revision+1 where id=?", id);
+    return detail(id);
+  }
+
+  @Transactional
   public Detail defer(String id, String issueId, int revision, String decision, String rawReason) {
     lockDraft(id, revision);
     String reason = rawReason == null ? "" : rawReason.strip();
     if (!"DEFER".equals(decision) || reason.isEmpty() || reason.length() > 500)
-      throw Fault.bad("当前仅支持填写理由后暂缓，确认请修订原文再生成");
+      throw Fault.bad("请选择有效操作并填写复核理由");
 
     int cases =
         store.db.update(

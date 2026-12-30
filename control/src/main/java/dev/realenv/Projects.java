@@ -51,6 +51,13 @@ class Projects {
     return projects.create(body.path("name").textValue());
   }
 
+  @PostMapping("/{project}/members")
+  @ResponseStatus(HttpStatus.CREATED)
+  ProjectService.Member assign(
+      @PathVariable String project, @RequestBody ProjectService.Member member) {
+    return projects.assign(project, member);
+  }
+
   @GetMapping("/{project}/resources")
   Object resources(@PathVariable String project, @RequestParam String kind) {
     var items =

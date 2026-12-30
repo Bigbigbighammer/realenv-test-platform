@@ -45,6 +45,54 @@ class ProjectService {
     return Map.of("id", id, "name", name);
   }
 
+  record Member(String userId, String role) {}
+
+  @Transactional
+  Member assign(String project, Member member) {
+    store.lockProject(project);
+    String id = member.userId();
+    if (id == null || !id.matches("[A-Za-z0-9_-]{1,40}") || member.role() == null)
+      throw Fault.bad("无效成员");
+    if (id.equals("local")) {
+      if (!"OWNER".equals(member.role())) throw Fault.bad("不能更改本机项目所有者");
+      return member;
+    }
+    boolean valid =
+        id.equals("reviewer")
+            ? Set.of("REVIEWER", "VIEWER").contains(member.role())
+            : Set.of("TESTER", "VIEWER").contains(member.role());
+    if (!valid) throw Fault.bad("独立审核账号与工作台成员的角色不可混用");
+    int changed =
+        store.db.update(
+            "update project_member set role=? where project_id=? and user_id=?",
+            member.role(),
+            project,
+            id);
+    if (changed == 0)
+      store.db.update(
+          "insert into project_member(project_id,user_id,role) values(?,?,?)",
+          project,
+          id,
+          member.role());
+    return member;
+  }
+
+  String role(String project, String id) {
+    var rows =
+        store.db.queryForList(
+            "select role from project_member where project_id=? and user_id=?",
+            String.class,
+            project,
+            id);
+    // Existing local projects already have a dedicated reviewer credential.
+    return rows.isEmpty() ? ("reviewer".equals(id) ? "REVIEWER" : "") : rows.get(0);
+  }
+
+  void requireReviewer(String project) {
+    if (!"REVIEWER".equals(role(project, "reviewer")))
+      throw new Fault(403, "FORBIDDEN", "该项目已停用审核权限");
+  }
+
   record SourceFile(String path, String kind, String content) {}
 
   private void validate(List<SourceFile> parts) {

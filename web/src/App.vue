@@ -65,6 +65,8 @@ const visible = computed(
 )
 const strategy = ref('A')
 const reuse = ref(false)
+const hints = ref([])
+const entryIds = ref([])
 const inputKinds = computed(() =>
   strategy.value === 'B' ? { PRD: names.PRD, API: names.API } : names,
 )
@@ -105,7 +107,7 @@ onMounted(() =>
     await selectProject(projects.value.find((p) => p.id === last)?.id || projects.value[0]?.id)
   }),
 )
-function openImport(fresh, sameSource = false) {
+async function openImport(fresh, sameSource = false) {
   reuse.value = sameSource
   strategy.value = sameSource ? (mode.value === 'B' ? 'C' : 'B') : 'A'
   dialog.value.querySelector('form').reset()
@@ -113,6 +115,17 @@ function openImport(fresh, sameSource = false) {
   files.value = {}
   problem.value = ''
   dialog.value.showModal()
+  hints.value = []
+  entryIds.value = []
+  if (sameSource) {
+    const id = project.value
+    try {
+      const result = await request('projects/' + id + '/knowledge')
+      if (id === project.value && reuse.value) hints.value = result.items
+    } catch (err) {
+      problem.value = err.message
+    }
+  }
 }
 function startDemo() {
   strategy.value = 'A'
@@ -154,7 +167,12 @@ function submit() {
     dialog.value.close()
     busy.value =
       chosen + ' 组 · ' + (chosen === 'A' ? '核对验收条件' : '正在关联资料和生成用例，请勿重复提交')
-    const id = await createPlan(project.value, version, chosen)
+    const id = await createPlan(
+      project.value,
+      version,
+      chosen,
+      reuse.value && chosen === 'C' ? entryIds.value : [],
+    )
     await selectProject(project.value, id)
   })
 }
@@ -169,11 +187,12 @@ function publish() {
     await selectProject(project.value, id)
   })
 }
-function defer(c) {
+function resolveIssue(c, expected) {
   run('保存审阅意见', async () => {
     plan.value = await request('plans/' + plan.value.id + '/issues/' + c.id + '/resolve', {
       revision: plan.value.revision,
-      decision: 'DEFER',
+      decision: expected ? 'CONFIRM' : 'DEFER',
+      ...(expected ? { expected: { text: expected }, sourceId: c.sourceId } : {}),
       reason: reason.value.trim(),
     })
     reason.value = ''
@@ -399,12 +418,21 @@ function defer(c) {
                 {{ c.risk === 'WRITE' ? '含写操作' : '副作用未核实' }}
               </div>
               <CaseSteps :item="c" />
-              <form v-if="c.status === 'PENDING'" @submit.prevent="defer(c)">
+              <form v-if="c.status === 'PENDING'" @submit.prevent="resolveIssue(c)">
                 <strong>{{ c.issue }}</strong>
                 · 补充原文后重新导入，或暂缓并排除此条。
                 <div class="actions">
-                  <input placeholder="填写暂缓理由" v-model="reason" maxlength="500" />
+                  <input placeholder="填写复核理由" v-model="reason" maxlength="500" />
                   <button :disabled="!!busy || !reason.trim()">暂缓此项</button>
+                  <button
+                    v-for="choice in c.alternatives"
+                    type="button"
+                    :key="choice.text"
+                    :disabled="!!busy || !reason.trim()"
+                    @click="resolveIssue(c, choice.text)"
+                  >
+                    确认 {{ choice.text }}
+                  </button>
                 </div>
               </form>
               <p v-if="c.status === 'DEFERRED'">
@@ -430,6 +458,18 @@ function defer(c) {
         <button type="button" class="icon" @click="dialog.close()"><X /></button>
       </div>
       <StrategyPicker v-model="strategy" />
+      <fieldset v-if="reuse && strategy === 'C' && hints.length">
+        <legend>选用已审核经验（最多五条）</legend>
+        <label v-for="hint in hints" :key="hint.id">
+          <input
+            type="checkbox"
+            v-model="entryIds"
+            :value="hint.id"
+            :disabled="entryIds.length >= 5 && !entryIds.includes(hint.id)"
+          />
+          {{ hint.action }} · {{ hint.note }}
+        </label>
+      </fieldset>
       <p v-if="reuse">
         复用「{{ current.name }}」总计划 v{{ number }} 的原始资料。新草案不会覆盖现有计划。
       </p>

@@ -3,7 +3,7 @@
 import re
 from dataclasses import dataclass
 
-from domain import PlanningError, Unit, Work
+from domain import Hint, PlanningError, Unit, Work
 
 HEADING = re.compile(r"^#{1,6}\s+(.+)$")
 AC = re.compile(r"^(AC-[0-9]{1,10})(?![a-zA-Z0-9-])\s*(.*)$")
@@ -26,11 +26,15 @@ class Section:
             else []
         )
 
-    def field(self, name: str) -> str:
+    def values(self, name: str) -> list[str]:
         values = {
             m[1].strip() for line in self.lines if (m := re.match(name + r"\s*[:：](.*)", line))
         }
-        return next(iter(values)) if len(values) == 1 else ""
+        return sorted(values)
+
+    def field(self, name: str) -> str:
+        values = self.values(name)
+        return values[0] if len(values) == 1 else ""
 
     def reference(self) -> dict:
         return {
@@ -65,6 +69,7 @@ def sections(unit: Unit):
 class Index:
     requirements: dict[str, Section]
     evidence: dict[str, Section]
+    hints: list[Hint]
 
 
 def index(work: Work) -> Index:
@@ -86,7 +91,9 @@ def index(work: Work) -> Index:
                 reqs[part.code] = part
     if not reqs or len(reqs) > 300:
         raise PlanningError("NO_CRITERIA" if not reqs else "TOO_MANY_CRITERIA")
-    return Index(reqs, refs)
+    if work.config.useKnowledge and (work.config.strategy != "C" or not work.knowledge):
+        raise PlanningError("MISSING_SOURCES")
+    return Index(reqs, refs, work.knowledge if work.config.useKnowledge else [])
 
 
 def terms(text: str):

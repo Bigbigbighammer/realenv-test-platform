@@ -20,6 +20,25 @@ final class SimulationPolicy {
 
   record Budget(int maxRequests, int maxRps, int concurrency, int maxBytes, int errorLimit) {}
 
+  static final String LAB = "jmeter-local-v1";
+  static final List<String> SAMPLES =
+      List.of("demo-file", "slow", "interrupted", "bad-state", "denied-bypass");
+  static final Budget LAB_LIMIT = new Budget(120, 30, 4, 65536, 10);
+
+  record Stage(int durationSeconds, int concurrency, int targetRps) {}
+
+  record Load(
+      List<Stage> stages,
+      Map<String, Integer> weights,
+      String isolationRef,
+      Map<String, Integer> stopRules) {
+    int requests() {
+      return stages.stream().mapToInt(stage -> stage.durationSeconds() * stage.targetRps()).sum();
+    }
+  }
+
+  @com.fasterxml.jackson.annotation.JsonInclude(
+      com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
   record Request(
       String planId,
       String envId,
@@ -27,35 +46,81 @@ final class SimulationPolicy {
       Scope scope,
       Budget budget,
       Instant startsAt,
-      Instant expiresAt) {}
+      Instant expiresAt,
+      Load load) {}
 
   record Scenario(String caseId, List<String> routes, boolean included) {}
 
-  static void validate(Request request) {
-    if (!"VERIFY".equals(request.mode())
+  static void validate(Request request, boolean lab) {
+    boolean load = lab && "LOAD".equals(request.mode());
+    if ((!load && !"VERIFY".equals(request.mode()))
+        || load != (request.load() != null)
         || request.startsAt() == null
         || request.expiresAt() == null
-        || !request.expiresAt().isAfter(request.startsAt()))
-      throw Fault.bad("模拟环境仅支持 VERIFY 和有效的时间范围");
+        || !request.expiresAt().isAfter(request.startsAt())) throw Fault.bad("核对执行模式、负载方案及有效期");
     Scope scope = request.scope();
     if (scope == null
         || !IDENTITY.accounts().equals(scope.accounts())
         || !IDENTITY.tenantId().equals(scope.tenantId())
-        || !IDENTITY.samples().equals(scope.samples())
+        || (lab
+            ? scope.samples() == null
+                || scope.samples().size() != 1
+                || scope.samples().get(0) == null
+                || !SAMPLES.contains(scope.samples().get(0))
+            : !IDENTITY.samples().equals(scope.samples()))
         || scope.routes() == null
         || scope.routes().isEmpty()
         || scope.routes().stream().anyMatch(route -> route == null || !ACTIONS.containsKey(route))
         || new HashSet<>(scope.routes()).size() != scope.routes().size())
       throw Fault.bad("申请范围超出模拟动作目录、账号、租户或样本");
     Budget budget = request.budget();
+    Budget cap = lab ? LAB_LIMIT : LIMIT;
     if (budget == null
         || budget.maxRequests() < 1
-        || budget.maxRequests() > LIMIT.maxRequests()
+        || budget.maxRequests() > cap.maxRequests()
         || budget.maxBytes() < 1
-        || budget.maxBytes() > LIMIT.maxBytes()
-        || budget.maxRps() != LIMIT.maxRps()
-        || budget.concurrency() != LIMIT.concurrency()
-        || budget.errorLimit() != LIMIT.errorLimit()) throw Fault.bad("模拟预算无效，请核对请求上限和字节上限");
+        || budget.maxBytes() > cap.maxBytes()
+        || budget.maxRps() < 1
+        || budget.maxRps() > cap.maxRps()
+        || budget.concurrency() < 1
+        || budget.concurrency() > cap.concurrency()
+        || budget.errorLimit() < 1
+        || budget.errorLimit() > cap.errorLimit()) throw Fault.bad("模拟预算无效，请核对请求上限和字节上限");
+  }
+
+  static void checkLoad(Request request, List<Scenario> scenarios) {
+    Load load = request.load();
+    if (load == null) return;
+    Budget budget = request.budget();
+    if (!"loopback".equals(load.isolationRef())
+        || load.stages() == null
+        || load.stages().isEmpty()
+        || load.stages().size() > 4
+        || load.weights() == null
+        || load.stopRules() == null
+        || !load.stopRules().equals(Map.of("errors", budget.errorLimit())))
+      throw Fault.bad("缺少隔离标记、阶段、权重或停止条件");
+    var ids = new HashSet<String>();
+    for (Scenario item : scenarios)
+      if (item.included()) {
+        if (item.routes().size() != 1 || !"READ".equals(ACTIONS.get(item.routes().get(0))))
+          throw Fault.bad("压测仅接受完整的单步只读场景");
+        ids.add(item.caseId());
+      }
+    if (!ids.equals(load.weights().keySet())
+        || load.weights().values().stream().anyMatch(w -> w == null || w <= 0 || w > 100)
+        || load.weights().values().stream().mapToInt(Integer::intValue).sum() != 100)
+      throw Fault.bad("场景权重须为正整数且合计 100");
+    for (Stage stage : load.stages()) {
+      if (stage == null
+          || stage.durationSeconds() < 1
+          || stage.durationSeconds() > 60
+          || stage.targetRps() < 1
+          || stage.targetRps() > budget.maxRps()
+          || stage.concurrency() < 1
+          || stage.concurrency() > budget.concurrency()) throw Fault.bad("负载阶段超出预算");
+    }
+    if (load.requests() > budget.maxRequests()) throw Fault.bad("阶段请求总数超过预算");
   }
 
   static List<Scenario> select(PlanService.Detail plan, Scope scope) {

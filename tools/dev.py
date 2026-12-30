@@ -9,17 +9,33 @@ import time
 import urllib.request
 from pathlib import Path
 
+from postgres import database
+
 ROOT = Path(__file__).resolve().parents[1]
 flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 children = []
 user, service = secrets.token_hex(32), secrets.token_hex(32)
+executor = secrets.token_hex(32)
 review_file = ROOT / ".local" / "review.token"
 
 
 def start(directory, args, **env):
     child_env = dict(os.environ)
     child_env.pop("REALENV_REVIEWER_TOKEN", None)
-    if directory != "planner":
+    if directory != "control":
+        for key in list(child_env):
+            if key.startswith(
+                (
+                    "REALENV_DB_",
+                    "PGPASSWORD",
+                    "REALENV_MEMBER_",
+                    "REALENV_EXECUTOR_TOKEN",
+                    "REALENV_USER_TOKEN",
+                    "REALENV_SERVICE_TOKEN",
+                )
+            ):
+                del child_env[key]
+    if directory != "planner" or "lab_worker.py" in args:
         for key in list(child_env):
             if key.startswith("REALENV_LLM_") or key.endswith("_API_KEY"):
                 del child_env[key]
@@ -55,6 +71,7 @@ if __name__ == "__main__":
             if sock.connect_ex(("127.0.0.1", port)) == 0:
                 sys.exit(f"Local port {port} is busy")
     stop.unlink(missing_ok=True)
+    db = database()
     reviewer = secrets.token_hex(32)
     # Local role simulation only. Keep the review token outside Vite's served roots.
     review_file.unlink(missing_ok=True)
@@ -81,16 +98,45 @@ if __name__ == "__main__":
         )
         start(
             "control",
-            ["java", "-Dfile.encoding=UTF-8", "-jar", "target/control-0.1.0.jar"],
+            [
+                "java",
+                "-Dfile.encoding=UTF-8",
+                "-Duser.timezone=UTC",
+                "-jar",
+                "target/control-0.1.0.jar",
+            ],
+            **db,
             REALENV_SERVICE_TOKEN=service,
             REALENV_USER_TOKEN=user,
             REALENV_REVIEWER_TOKEN=reviewer,
+            REALENV_EXECUTOR_TOKEN=executor,
         )
         wait_for("http://127.0.0.1:18081/health")
         wait_for(
             "http://127.0.0.1:18080/api/v1/projects",
             {"Authorization": "Bearer " + user},
         )
+        home = ROOT / ".local" / "jmeter-home"
+        if home.is_file():
+            os.environ.setdefault(
+                "JMETER_HOME", home.read_text(encoding="utf8").strip()
+            )
+        if os.environ.get("JMETER_HOME"):
+            if not (
+                Path(os.environ["JMETER_HOME"]) / "bin" / "ApacheJMeter.jar"
+            ).is_file():
+                raise RuntimeError("Check JMETER_HOME for Apache JMeter 5.6.3")
+            monitor = ROOT / ".local" / "lab-monitor.json"
+            if not monitor.exists():
+                monitor.write_text(
+                    '{"healthy":true,"isolated":true,"backgroundRps":0}',
+                    encoding="utf8",
+                )
+            start(
+                "planner",
+                [sys.executable, "lab_worker.py"],
+                REALENV_EXECUTOR_TOKEN=executor,
+            )
         start("web", ["node", "node_modules/vite/bin/vite.js"], REALENV_USER_TOKEN=user)
         wait_for("http://127.0.0.1:15173/api/v1/projects", {"X-RealEnv": "workbench"})
         print("Ready at http://127.0.0.1:15173  |  Ctrl+C to stop", flush=True)

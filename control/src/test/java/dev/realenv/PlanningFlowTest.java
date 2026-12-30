@@ -110,6 +110,41 @@ class PlanningFlowTest {
     return "plans/" + id + "/issues/" + detail(id).at("/issues/0/id").asText() + "/resolve";
   }
 
+  @Test
+  void confirmsOnlyAnAnchoredAlternativeAndFreezesTheReview() throws Exception {
+    var cases = draft("RUNNING");
+    var item = (com.fasterxml.jackson.databind.node.ObjectNode) cases.get(0);
+    var source = item.path("sourceId").asText();
+    store.db.update("update source_unit set content='AC-01 expected alternate' where id=?", source);
+    item.put("issue", "ambiguous")
+        .put("action", "preview")
+        .putArray("routes")
+        .add("GET /files/{id}/preview");
+    var choices = item.putArray("alternatives");
+    for (String text : List.of("expected", "alternate"))
+      choices
+          .addObject()
+          .put("text", text)
+          .putObject("assertion")
+          .put("metric", "business")
+          .put("operator", "matches")
+          .put("value", text);
+    writer.save(project, version, job, cases, "A");
+    String id = (String) store.one("select id from plan_version where job_id=?", job).get("id");
+    String path = resolvePath(id);
+    String body =
+        """
+{"revision":1,"decision":"CONFIRM","reason":"review","sourceId":"%s","expected":{"text":"expected"}}
+"""
+            .formatted(source);
+    assertThat(submit(path, body.replace(":\"expected\"", ":\"other\"")).getStatus())
+        .isEqualTo(422);
+    assertThat(submit(path, body).getStatus()).isEqualTo(200);
+    assertThat(detail(id).at("/cases/0/status").asText()).isEqualTo("READY");
+    assertThat(detail(id).at("/cases/0/expected").asText()).isEqualTo("expected");
+    assertThat(submit(path, body).getStatus()).isEqualTo(409);
+  }
+
   private static final String DEFER =
       """
       {"decision":"DEFER","reason":"需要业务确认","revision":1}
