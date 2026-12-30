@@ -82,7 +82,28 @@ class ApprovalService {
     return adapter;
   }
 
+  @Transactional
+  void chooseLab(String project, String id) {
+    store.lockProject(project);
+    if (!LAB.equals(adapter(project, id))) throw Fault.bad("自动执行只支持 JMeter 本机隔离环境");
+    if (store.db.update(
+            "update project_lab_default set environment_id=? where project_id=?", id, project)
+        == 0)
+      store.db.update(
+          "insert into project_lab_default(project_id,environment_id) values(?,?)", project, id);
+  }
+
+  private String defaultLab(String project) {
+    var ids =
+        store.db.queryForList(
+            "select environment_id from project_lab_default where project_id=?",
+            String.class,
+            project);
+    return ids.isEmpty() ? null : ids.get(0);
+  }
+
   List<?> environments(String project) {
+    String chosen = defaultLab(project);
     return store
         .db
         .queryForList(
@@ -102,6 +123,8 @@ class ApprovalService {
                   row.get("id"),
                   "name",
                   row.get("name"),
+                  "defaultLab",
+                  row.get("id").equals(chosen),
                   "kind",
                   "SIM",
                   "adapter",
@@ -127,8 +150,39 @@ class ApprovalService {
 
   @Transactional
   Approval apply(Request request) {
-    String project = plans.projectOf(request.planId());
+    if (request.scope() != null && request.scope().localStage() != null)
+      throw Fault.bad("普通申请不接受本机阶段");
     plans.lockActive(request.planId());
+    return save(request);
+  }
+
+  Approval localStage(String planId, LocalStage stage, String mode, Load load) {
+    if (stage == null) throw Fault.bad("请选择阶段");
+    plans.lockLocalStage(planId, stage.revision());
+    var project = plans.projectOf(planId);
+    var scope = stage.scope(plans.detail(planId), mode);
+    var env = defaultLab(project);
+    if (env == null) {
+      env =
+          register(project, new Environment("本机自动演练", "SIM", Map.of("adapter", LAB), "none"))
+              .get("id");
+      chooseLab(project, env);
+    }
+    if (!LAB.equals(adapter(project, env))) throw Fault.conflict("请重新选择隔离环境");
+    var now = clock.instant();
+    var approval =
+        save(new Request(planId, env, mode, scope, LAB_LIMIT, now, now.plusSeconds(600), load));
+    if (store.db.update(
+            "update approval set status='APPROVED',reason='LOOPBACK_ONLY' where id=? and"
+                + " status='PENDING'",
+            approval.id())
+        != 1) throw Fault.conflict("本机阶段状态已变化");
+    audit(project, "loopback-policy", "LOCAL_STAGE", approval.id(), stage);
+    return get(approval.id());
+  }
+
+  private Approval save(Request request) {
+    String project = plans.projectOf(request.planId());
     boolean lab = LAB.equals(adapter(project, request.envId()));
     validate(request, lab);
     var scenarios = select(plans.detail(request.planId()), request.scope());
@@ -281,7 +335,12 @@ order by a.created_at desc,a.id
     if (!"APPROVED".equals(approval.status())
         || !request.planId().equals(planId)
         || clock.instant().isBefore(request.startsAt())) throw Fault.conflict("审批未通过、计划不匹配或不在授权时窗");
-    plans.lockActive(planId);
+    var stage = request.scope().localStage();
+    if (stage == null) plans.lockActive(planId);
+    else {
+      if (!lab(id)) throw Fault.conflict("仅支持本机 JMeter 样例");
+      plans.lockLocalStage(planId, stage.revision());
+    }
     checkAdapter(project, id, request);
     return request;
   }

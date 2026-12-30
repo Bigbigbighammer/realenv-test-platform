@@ -96,6 +96,11 @@ if __name__ == "__main__":
             LANGCHAIN_TRACING_V2="false",
             LANGSMITH_TRACING="false",
         )
+        home = ROOT / ".local" / "jmeter-home"
+        if home.is_file():
+            os.environ.setdefault(
+                "JMETER_HOME", home.read_text(encoding="utf8").strip()
+            )
         start(
             "control",
             [
@@ -109,6 +114,7 @@ if __name__ == "__main__":
             REALENV_SERVICE_TOKEN=service,
             REALENV_USER_TOKEN=user,
             REALENV_REVIEWER_TOKEN=reviewer,
+            REALENV_LOCAL_STAGES="true" if os.environ.get("JMETER_HOME") else "false",
             REALENV_EXECUTOR_TOKEN=executor,
         )
         wait_for("http://127.0.0.1:18081/health")
@@ -116,11 +122,6 @@ if __name__ == "__main__":
             "http://127.0.0.1:18080/api/v1/projects",
             {"Authorization": "Bearer " + user},
         )
-        home = ROOT / ".local" / "jmeter-home"
-        if home.is_file():
-            os.environ.setdefault(
-                "JMETER_HOME", home.read_text(encoding="utf8").strip()
-            )
         if os.environ.get("JMETER_HOME"):
             if not (
                 Path(os.environ["JMETER_HOME"]) / "bin" / "ApacheJMeter.jar"

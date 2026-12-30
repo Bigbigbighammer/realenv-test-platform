@@ -16,7 +16,52 @@ final class SimulationPolicy {
       new Scope(List.of(), List.of("demo-user"), "demo-tenant", List.of("demo-file"));
   static final Budget LIMIT = new Budget(32, 1, 1, 4096, 1);
 
-  record Scope(List<String> routes, List<String> accounts, String tenantId, List<String> samples) {}
+  record LocalStage(int revision, List<List<String>> groups, int index) {
+    List<String> selected(PlanService.Detail plan, String mode) {
+      var eligible = scenarios(plan, ACTIONS.keySet()).stream().filter(Scenario::included).toList();
+      var ids = new HashSet<String>();
+      for (var item : eligible) ids.add(item.caseId());
+      if (revision != plan.revision()) throw Fault.conflict("计划已更新，请刷新阶段");
+      if (groups == null
+          || groups.isEmpty()
+          || groups.size() > ids.size()
+          || index < 0
+          || index > groups.size()) throw Fault.bad("阶段编号或分组无效");
+      for (var group : groups) {
+        if (group == null || group.isEmpty()) throw Fault.bad("阶段不能为空");
+        for (String id : group) if (!ids.remove(id)) throw Fault.bad("用例重复或不可执行");
+      }
+      if (!ids.isEmpty()) throw Fault.bad("请给每个可执行用例分配阶段");
+      if (index < groups.size() && "VERIFY".equals(mode)) return groups.get(index);
+      if (index == groups.size() && "LOAD".equals(mode))
+        return eligible.stream().filter(Scenario::loadable).map(Scenario::caseId).toList();
+      throw Fault.bad("测试类型与阶段不匹配");
+    }
+
+    Scope scope(PlanService.Detail plan, String mode) {
+      var ids = selected(plan, mode);
+      var routes =
+          scenarios(plan, ACTIONS.keySet()).stream()
+              .filter(s -> ids.contains(s.caseId()))
+              .flatMap(s -> s.routes().stream())
+              .distinct()
+              .toList();
+      return new Scope(routes, IDENTITY.accounts(), IDENTITY.tenantId(), IDENTITY.samples(), this);
+    }
+  }
+
+  @com.fasterxml.jackson.annotation.JsonInclude(
+      com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+  record Scope(
+      List<String> routes,
+      List<String> accounts,
+      String tenantId,
+      List<String> samples,
+      LocalStage localStage) {
+    Scope(List<String> routes, List<String> accounts, String tenantId, List<String> samples) {
+      this(routes, accounts, tenantId, samples, null);
+    }
+  }
 
   record Budget(int maxRequests, int maxRps, int concurrency, int maxBytes, int errorLimit) {}
 
@@ -133,6 +178,17 @@ final class SimulationPolicy {
 
   static List<Scenario> select(PlanService.Detail plan, Scope scope) {
     var cases = scenarios(plan, scope.routes());
+    var stage = scope.localStage();
+    if (stage != null) {
+      var ids = stage.selected(plan, stage.index() == stage.groups().size() ? "LOAD" : "VERIFY");
+      cases =
+          cases.stream()
+              .map(
+                  c ->
+                      new Scenario(
+                          c.caseId(), c.routes(), c.included() && ids.contains(c.caseId())))
+              .toList();
+    }
     var covered = new HashSet<String>();
     for (var item : cases) if (item.included()) covered.addAll(item.routes());
     if (!covered.containsAll(scope.routes())) throw Fault.bad("请只选择有效用例，并包含该用例的全部动作");

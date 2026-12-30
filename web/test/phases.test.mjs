@@ -1,3 +1,5 @@
+import { stageList, stageSpec, functionalGroups } from '../src/localStages.js'
+import { sameSchedule } from '../src/phases.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
@@ -101,4 +103,26 @@ test('aborted, partial, duplicated and uncleaned results stay drafts', () => {
       summarizePhase(catalog, 'LOAD', run, loadReport, { ...loadProgress, ...change }).complete,
       false,
     )
+})
+
+test('functional groups cover ready cases once, independent of the load ramp', () => {
+  const groups = functionalGroups(catalog)
+  assert.deepEqual(groups, [['a'], ['b']])
+  assert.deepEqual(functionalGroups(catalog, [['b', 'a']]), [['b', 'a']])
+  assert.deepEqual(functionalGroups(catalog, [['a', 'a']]), groups)
+  assert.deepEqual(
+    stageList(catalog, groups).map((r) => r.ids),
+    [['a'], ['b'], ['a']],
+  )
+  assert.deepEqual(stageSpec({ revision: 4 }, catalog, groups, [], 1), {
+    mode: 'VERIFY',
+    stage: { revision: 4, groups, index: 1 },
+  })
+})
+test('separate manual and local runs, revisions and grouping histories', () => {
+  const stage = { revision: 1, groups: [['a'], ['b']], index: 0 }
+  assert.equal(sameSchedule(stage, { ...stage, index: 1 }), true)
+  assert.equal(sameSchedule(stage, undefined), false)
+  assert.equal(sameSchedule(stage, { ...stage, revision: 2 }), false)
+  assert.equal(sameSchedule(stage, { ...stage, groups: [['a', 'b']] }), false)
 })

@@ -17,7 +17,8 @@ function exportReport() {
     JSON.stringify(
       {
         planId: props.plan.id,
-        revision: props.plan.revision,
+        revision: props.scope.scope.localStage?.revision ?? props.plan.revision,
+        groups: props.scope.scope.localStage?.groups,
         ...props.state,
         generatedAt: new Date().toISOString(),
         cases: props.plan.cases.map(({ id, code, title }) => ({ id, code, title })),
@@ -54,9 +55,12 @@ const excluded = computed(() =>
     <strong class="conclusion" :class="{ warn: !state.final || parts.some((p) => p.failed) }">
       {{ state.verdict }} · {{ parts.reduce((n, p) => n + p.failed, 0) }} 项失败
     </strong>
-    <article v-for="part in parts" :key="part.mode">
+    <article v-for="part in parts" :key="part.index ?? part.mode">
       <div class="line">
-        <b>{{ modes[part.mode] }} · {{ part.state }}</b>
+        <b>
+          <template v-if="part.index != null">第 {{ part.index + 1 }} 阶段 ·</template>
+          {{ modes[part.mode] }} · {{ part.state }}
+        </b>
         <button v-if="part.runId && part.state !== '执行中'" @click="emit('open', part.runId)">
           阶段报告 · {{ part.runId.slice(0, 8) }}
         </button>

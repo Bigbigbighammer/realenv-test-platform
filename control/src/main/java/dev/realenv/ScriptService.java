@@ -12,7 +12,11 @@ import org.springframework.web.client.*;
 
 @Service
 class ScriptService {
-  record Preview(String mode, List<String> routes, Load load) {}
+  record Preview(String mode, List<String> routes, Load load, LocalStage stage) {
+    Preview(String mode, List<String> routes, Load load) {
+      this(mode, routes, load, null);
+    }
+  }
 
   record PhaseCase(String id, List<String> steps, boolean functional, boolean performance) {}
 
@@ -47,7 +51,10 @@ class ScriptService {
   JsonNode preview(String id, Preview body) {
     var plan = plans.detail(id);
     var scope =
-        new Scope(body.routes(), IDENTITY.accounts(), IDENTITY.tenantId(), IDENTITY.samples());
+        body.stage() != null
+            ? body.stage().scope(plan, body.mode())
+            : new Scope(
+                body.routes(), IDENTITY.accounts(), IDENTITY.tenantId(), IDENTITY.samples());
     // No approval, lease or destination is created by a dry compilation.
     var auth =
         new Request(

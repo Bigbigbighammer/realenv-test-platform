@@ -1,4 +1,7 @@
 import { weights } from './review.js'
+export function sameSchedule(a, b) {
+  return a?.revision === b?.revision && JSON.stringify(a?.groups) === JSON.stringify(b?.groups)
+}
 export const modes = { VERIFY: '功能测试', LOAD: '性能测试' }
 export const defaultStages = () => [
   { durationSeconds: 2, targetRps: 2, concurrency: 1 },
@@ -46,6 +49,7 @@ export function phaseBundle(planId, runs, approvals, anchor) {
     if (
       r.planId !== planId ||
       !s ||
+      !sameSchedule(s.scope.localStage, ref.scope.localStage) ||
       s.envId !== ref.envId ||
       s.scope.samples[0] !== ref.scope.samples[0]
     )

@@ -280,3 +280,9 @@ CREATE TABLE IF NOT EXISTS project_member (
   role VARCHAR(16) NOT NULL CHECK (role IN ('REVIEWER','TESTER','VIEWER')),
   PRIMARY KEY (project_id,user_id)
 );
+
+-- Existing projects pick a loopback environment on their first local stage.
+CREATE TABLE IF NOT EXISTS project_lab_default (
+  project_id VARCHAR(40) PRIMARY KEY REFERENCES project(id),
+  environment_id VARCHAR(40) NOT NULL REFERENCES environment(id)
+);

@@ -37,6 +37,12 @@ class Simulations {
     return approvals.register(id, parse(body, ApprovalService.Environment.class));
   }
 
+  @PostMapping("/projects/{project}/environments/{id}/default")
+  @ResponseStatus(HttpStatus.NO_CONTENT)
+  void chooseLab(@PathVariable String project, @PathVariable String id) {
+    approvals.chooseLab(project, id);
+  }
+
   @PostMapping("/approvals")
   @ResponseStatus(HttpStatus.CREATED)
   ApprovalService.Approval apply(@RequestBody JsonNode body) {
@@ -57,6 +63,12 @@ class Simulations {
   @GetMapping("/approvals/{id}")
   ApprovalService.Approval approval(@PathVariable String id, @RequestAttribute String actor) {
     return "reviewer".equals(actor) ? approvals.forReview(id) : approvals.get(id);
+  }
+
+  @PostMapping("/local-stages")
+  @ResponseStatus(HttpStatus.ACCEPTED)
+  Object stage(@RequestHeader("Idempotency-Key") String key, @RequestBody JsonNode body) {
+    return runs.startStage(key, parse(body, RunService.StageStart.class));
   }
 
   @PostMapping("/runs")

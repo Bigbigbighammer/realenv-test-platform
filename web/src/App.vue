@@ -1,4 +1,7 @@
 <script setup>
+import StageBoard from './StageBoard.vue'
+import EnvironmentSettings from './EnvironmentSettings.vue'
+import { functionalGroups } from './localStages.js'
 import PhasePlan from './PhasePlan.vue'
 import { defaultStages, stageConfig } from './phases.js'
 import WorkflowSteps from './WorkflowSteps.vue'
@@ -35,6 +38,37 @@ import code from '../../samples/code.md?raw'
 
 const stage = ref(0)
 const catalog = ref(null)
+const settings = ref(false)
+const environments = ref([])
+const groups = ref([])
+const defaultLab = computed(() => environments.value.find((e) => e.defaultLab))
+async function refreshEnvironments() {
+  const id = project.value
+  const data = await request('projects/' + id + '/resources?kind=ENV')
+  if (id === project.value) environments.value = data.items
+}
+function regroup(value) {
+  groups.value = value
+  try {
+    localStorage.setItem('realenv.groups.' + plan.value.id, JSON.stringify(value))
+  } catch {
+    problem.value = '无法保存阶段分组，刷新后使用默认分组'
+  }
+}
+function restoreGroups() {
+  const id = plan.value.id
+  try {
+    const saved = JSON.parse(localStorage.getItem('realenv.groups.' + id) || '[]')
+    groups.value = functionalGroups(catalog.value, saved)
+  } catch {
+    groups.value = functionalGroups(catalog.value)
+    problem.value = '分组读取失败，已恢复默认分组'
+  }
+}
+function startLocal(spec) {
+  stage.value = 2
+  executionPanel.value.startLocal(spec)
+}
 const draftStages = ref(defaultStages())
 const draftKey = (id) => 'realenv.load.' + id
 const loadStages = computed({
@@ -74,7 +108,7 @@ function exportPlan() {
   const { cases, limits } = catalog.value
   const ids = cases.filter((c) => c.performance).map((c) => c.id)
   const load = ids.length ? stageConfig(loadStages.value, ids, {}, limits) : null
-  downloadPlan({ ...plan.value, phases: { cases, loadDraft: load } })
+  downloadPlan({ ...plan.value, phases: { cases, groups: groups.value, loadDraft: load } })
 }
 const executionPanel = ref(null)
 function executePhase(mode) {
@@ -160,6 +194,7 @@ async function run(message, fn) {
   }
 }
 async function loadPlan(id) {
+  settings.value = false
   const data = id ? await request('plans/' + id) : null
   const active = versions.value.find((v) => v.status === 'ACTIVE')
   previous.value = data?.status === 'DRAFT' && active ? await request('plans/' + active.id) : null
@@ -168,15 +203,19 @@ async function loadPlan(id) {
   execution.value = {}
   stage.value = data ? 1 : 0
   plan.value = data
+  if (data) restoreGroups()
   filterCases('ALL')
 }
 async function selectProject(id, target) {
   stage.value = 0
   execution.value = {}
+  settings.value = false
+  environments.value = []
   project.value = id
   plan.value = null
   versions.value = []
   if (!id) return
+  await refreshEnvironments()
   localStorage.setItem('realenv.project', id)
   versions.value = (await request('projects/' + id + '/resources?kind=PLAN')).items
   await loadPlan(target || versions.value[0]?.id)
@@ -184,8 +223,14 @@ async function selectProject(id, target) {
 onMounted(() =>
   run('读取项目', async () => {
     projects.value = (await request('projects')).items
-    const last = localStorage.getItem('realenv.project')
+    const query = new URLSearchParams(location.search)
+    const last = query.get('project') || localStorage.getItem('realenv.project')
     await selectProject(projects.value.find((p) => p.id === last)?.id || projects.value[0]?.id)
+    if (query.get('project') === project.value) {
+      if (query.get('view') === 'reports') stage.value = 3
+      settings.value = query.get('view') === 'environments'
+      history.replaceState(null, '', location.pathname)
+    }
   }),
 )
 async function openImport(fresh, sameSource = false) {
@@ -296,6 +341,7 @@ function resolveIssue(c, expected) {
       reason: reason.value.trim(),
     })
     catalog.value = await request('plans/' + plan.value.id + '/phases')
+    restoreGroups()
     reason.value = ''
   })
 }
@@ -338,6 +384,14 @@ function resolveIssue(c, expected) {
         <option v-for="p in projects" :key="p.id" :value="p.id">{{ p.name }}</option>
       </select>
       <div class="muted" v-else>暂无项目</div>
+      <button
+        v-if="project"
+        class="env-nav"
+        :class="{ chosen: settings }"
+        @click="settings = !settings"
+      >
+        环境配置
+      </button>
       <div class="section-title">
         <GitBranch />
         计划版本
@@ -358,7 +412,7 @@ function resolveIssue(c, expected) {
         class="version"
         v-for="v in versions"
         :key="v.id"
-        :class="{ chosen: plan?.id === v.id }"
+        :class="{ chosen: !settings && plan?.id === v.id }"
         :disabled="!!busy"
         @click="run('切换计划', () => loadPlan(v.id))"
       >
@@ -384,22 +438,29 @@ function resolveIssue(c, expected) {
       <div class="crumb">
         <FolderOpen />
         {{ current?.name || '项目工作区' }}
-        <template v-if="plan">
+        <template v-if="plan && !settings">
           <span>/</span>
           总计划 v{{ number }}
           <span>/</span>
           {{ mode }} 组 · {{ plan.cases[0]?.model || '规则基线' }}
         </template>
       </div>
-      <WorkflowSteps :states="stages" :selected="stage" @select="stage = $event" />
-      <section v-if="!plan && !busy" class="empty">
+      <EnvironmentSettings
+        v-if="settings"
+        :project="project"
+        :items="environments"
+        @close="settings = false"
+        @refresh="run('刷新环境', refreshEnvironments)"
+      />
+      <WorkflowSteps v-if="!settings" :states="stages" :selected="stage" @select="stage = $event" />
+      <section v-if="!settings && !plan && !busy" class="empty">
         <h1>{{ ['从四类资料解析需求', '生成测试计划', '执行测试', '测试报告'][stage] }}</h1>
         <p>
           {{
             [
               '选择产品需求、接口契约、数据模型和参考代码，提取验收条件。',
               '请先导入项目资料，解析需求后即可生成计划。',
-              '测试计划发布后，可在本机隔离环境申请执行。',
+              '生成计划后，可在本机隔离环境按阶段执行。',
               '完成隔离测试后，可查看用例结论和原始采样。',
             ][stage]
           }}
@@ -415,7 +476,7 @@ function resolveIssue(c, expected) {
           </button>
         </div>
       </section>
-      <template v-if="plan">
+      <template v-if="plan && !settings">
         <RequirementsView v-if="stage === 0" :plan="plan" @inspect="inspect" />
         <template v-if="stage === 1">
           <div class="line heading">
@@ -474,6 +535,21 @@ function resolveIssue(c, expected) {
               <progress :value="covered" :max="plan.matrix.length" />
             </div>
           </div>
+          <StageBoard
+            v-if="catalog && plan.status !== 'ARCHIVED' && groups.length"
+            :model-value="groups"
+            @update:model-value="regroup"
+            :environment="defaultLab?.name"
+            :plan="plan"
+            :catalog="catalog"
+            :levels="loadStages"
+            :execution="execution"
+            :compact="stage === 3"
+            @settings="settings = true"
+            @start="startLocal"
+            @report="executionPanel.showStage($event)"
+            @inspect="inspect"
+          />
           <PhasePlan
             v-if="catalog"
             :plan="plan"
@@ -628,30 +704,45 @@ function resolveIssue(c, expected) {
             <h1>{{ stage === 2 ? '执行测试' : '测试报告' }}</h1>
             <button @click="stage = 1">查看测试计划</button>
           </div>
-          <div class="matrix zero" v-if="plan.status === 'DRAFT'">
-            {{
-              stage === 2
-                ? '计划尚未发布，请先核对用例并发布。'
-                : '暂无报告。发布计划并完成隔离测试后，报告会显示在这里。'
-            }}
-          </div>
+          <StageBoard
+            v-if="catalog && plan.status !== 'ARCHIVED' && groups.length"
+            :model-value="groups"
+            @update:model-value="regroup"
+            :environment="defaultLab?.name"
+            :plan="plan"
+            :catalog="catalog"
+            :levels="loadStages"
+            :execution="execution"
+            :compact="stage === 3"
+            @settings="settings = true"
+            @start="startLocal"
+            @report="executionPanel.showStage($event)"
+            @inspect="inspect"
+          />
+          <p v-if="!groups.length && stage === 2">
+            暂无可执行的完整本机用例，请核对计划和接口目录。
+          </p>
         </template>
-        <SimulationPanel
-          v-if="plan.status !== 'DRAFT' && catalog"
-          ref="executionPanel"
-          :catalog="catalog"
-          v-model:stages="loadStages"
-          v-show="stage >= 2"
-          :key="plan.id"
-          :plan="plan"
-          :project="project"
-          :stage="stage"
-          @progress="execution = $event"
-          @report="stage = 3"
-          @execute="stage = 2"
-          @inspect="inspect"
-        />
       </template>
+      <SimulationPanel
+        v-if="plan && catalog"
+        :environments="environments"
+        :groups="groups"
+        @registered="run('刷新环境', refreshEnvironments)"
+        @settings="settings = true"
+        ref="executionPanel"
+        :catalog="catalog"
+        v-model:stages="loadStages"
+        v-show="!settings && stage >= 2"
+        :key="plan.id + plan.revision"
+        :plan="plan"
+        :project="project"
+        :stage="stage"
+        @progress="execution = $event"
+        @report="stage = 3"
+        @execute="stage = 2"
+        @inspect="inspect"
+      />
     </main>
   </div>
   <dialog ref="dialog">
@@ -749,5 +840,13 @@ function resolveIssue(c, expected) {
 .review-summary summary {
   cursor: pointer;
   font-weight: 600;
+}
+</style>
+
+<style scoped>
+.env-nav {
+  justify-content: flex-start;
+  font-size: 13px;
+  grid-column: 1/-1;
 }
 </style>

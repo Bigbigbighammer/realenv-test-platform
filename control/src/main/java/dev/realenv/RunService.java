@@ -12,6 +12,30 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 class RunService {
+  @org.springframework.beans.factory.annotation.Value("${REALENV_LOCAL_STAGES:false}")
+  private boolean localStages;
+
+  record StageStart(String planId, String mode, LocalStage stage, Load load) {}
+
+  @Transactional(isolation = Isolation.READ_COMMITTED)
+  Object startStage(String key, StageStart input) {
+    if (!localStages) throw Fault.conflict("请配置 JMETER_HOME 并通过本机启动器启动");
+    String project = plans.projectOf(input.planId());
+    var submission = keys.lock(project, "local-stage", key, store.json(input));
+    var replay = keys.replay(submission);
+    if (replay != null) return replay;
+    if (!store
+        .db
+        .queryForList(
+            "select id from test_run where plan_id=? and status='RUNNING'", input.planId())
+        .isEmpty()) throw Fault.conflict("已有批次正在执行");
+    var auth = approvals.localStage(input.planId(), input.stage(), input.mode(), input.load());
+    var run = create(new Start(input.planId(), auth.id()), project);
+    var response = Map.of("approvalId", auth.id(), "runId", run.runId());
+    keys.save(submission, run.runId(), response);
+    return response;
+  }
+
   record Start(String planId, String approvalId) {}
 
   record Stop(String reason) {}
@@ -45,6 +69,12 @@ class RunService {
     var submission = keys.lock(project, "run", key, store.json(request));
     var replay = keys.replay(submission);
     if (replay != null) return replay;
+    var run = create(request, project);
+    keys.save(submission, run.runId(), run);
+    return run;
+  }
+
+  private Run create(Start request, String project) {
     var auth = approvals.authorize(request.approvalId(), request.planId(), project);
     if (!store
         .db
@@ -91,7 +121,7 @@ values(?,?,?,0,0,0,?,0,false)
         now);
     if (lab) store.db.update("insert into lab_run(run_id) values(?)", id);
     Run response = new Run(id, "RUNNING", 0, 0, null);
-    keys.save(submission, id, response);
+
     approvals.audit(project, "local", "START", id, Map.of("approvalId", request.approvalId()));
     return response;
   }

@@ -1,3 +1,4 @@
+import { stageList } from './localStages.js'
 import { computed, ref, watch } from 'vue'
 import { request } from './planning.js'
 import { modes, phaseBundle, summarizePhase, finalStatus } from './phases.js'
@@ -8,11 +9,25 @@ export function usePhaseReports(props, history, approvals, anchor) {
   const group = computed(() =>
     phaseBundle(props.plan.id, history.value, approvals.value, anchor.value),
   )
-  const snapshots = computed(() =>
-    Object.keys(modes).map((mode) => group.value.find((r) => r.snapshot.mode === mode)),
-  )
+  const schedule = computed(() => {
+    const stage = group.value[0]?.snapshot.scope.localStage
+    if (!stage)
+      return Object.keys(modes).map((mode) => ({
+        mode,
+        catalog: props.catalog,
+        run: group.value.find((r) => r.snapshot.mode === mode),
+      }))
+    return stageList(props.catalog, stage.groups).map(({ mode, ids }, index) => ({
+      mode,
+      index,
+      catalog: { cases: props.catalog.cases.filter((c) => ids.includes(c.id)) },
+      run: group.value.find((r) => r.snapshot.scope.localStage.index === index),
+    }))
+  })
   const state = computed(() => finalStatus(parts.value))
-  const key = computed(() => JSON.stringify(snapshots.value.map((r) => [r?.runId, r?.status])))
+  const key = computed(() =>
+    JSON.stringify(schedule.value.map(({ run: r }) => [r?.runId, r?.status])),
+  )
   watch(
     [key, retry],
     async (_, __, onCleanup) => {
@@ -25,13 +40,13 @@ export function usePhaseReports(props, history, approvals, anchor) {
       error.value = ''
       try {
         const entries = await Promise.all(
-          Object.keys(modes).map(async (mode, index) => {
-            const run = snapshots.value[index]
-            if (!run || run.status === 'RUNNING') return summarizePhase(props.catalog, mode, run)
+          schedule.value.map(async ({ mode, run, catalog, index }) => {
+            if (!run || run.status === 'RUNNING')
+              return { ...summarizePhase(catalog, mode, run), index }
             const [report, progress] = await Promise.all(
               ['report', 'progress'].map((s) => request('runs/' + run.runId + '/' + s)),
             )
-            return summarizePhase(props.catalog, mode, run, report, progress)
+            return { ...summarizePhase(catalog, mode, run, report, progress), index }
           }),
         )
         if (active) parts.value = entries

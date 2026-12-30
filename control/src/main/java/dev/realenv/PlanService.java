@@ -56,6 +56,13 @@ class PlanService {
         store.one("select project_id from plan_version where id=?", id).get("project_id");
   }
 
+  void lockLocalStage(String id, int revision) {
+    var row = store.one("select status,revision from plan_version where id=? for update", id);
+    if (!Set.of("ACTIVE", "DRAFT").contains(row.get("status"))
+        || ((Number) row.get("revision")).intValue() != revision)
+      throw Fault.conflict("计划已归档或已修改，请刷新");
+  }
+
   void lockActive(String id) {
     if (!"ACTIVE"
         .equals(

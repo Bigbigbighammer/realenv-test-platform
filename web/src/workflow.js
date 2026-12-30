@@ -14,14 +14,16 @@ export function workflowStates(plan, execution = {}) {
   return [
     { done: !!plan, text: plan ? plan.matrix.length + ' 条需求' : '待导入' },
     {
-      done: !!published,
+      done: !!published || !!execution.localReady,
       text: !plan
         ? '待生成'
         : published
           ? plan.status === 'ACTIVE'
             ? '已发布'
             : '已归档'
-          : '待审阅',
+          : execution.localReady
+            ? '可分段执行'
+            : '待审阅',
     },
     { done: !!execution.complete && !running, text: status[execution.status] || '待执行' },
     {

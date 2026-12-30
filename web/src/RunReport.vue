@@ -122,7 +122,12 @@ onMounted(() =>
 <template>
   <section class="report">
     <div class="line">
-      <h3>{{ modes[approved.mode] }} · 阶段报告</h3>
+      <h3>
+        <template v-if="approved.scope.localStage">
+          第 {{ approved.scope.localStage.index + 1 }} 阶段 ·
+        </template>
+        {{ modes[approved.mode] }} · 阶段报告
+      </h3>
       <button
         v-if="report && progress"
         @click="
@@ -141,7 +146,13 @@ onMounted(() =>
         已判定 {{ report.verified }} / {{ report.applicable }} 条 · 验证覆盖率
         {{ coverage.coverage }} · 业务通过率 {{ coverage.pass }} · 仅适用于本机样例
       </p>
-      <div v-for="row in report.results" :key="row.caseId" class="result">
+      <div
+        v-for="row in report.results.filter(
+          (r) => !approved.scope.localStage || r.verdict !== 'SKIPPED',
+        )"
+        :key="row.caseId"
+        class="result"
+      >
         <button
           class="case-link"
           v-if="byId.has(row.caseId)"

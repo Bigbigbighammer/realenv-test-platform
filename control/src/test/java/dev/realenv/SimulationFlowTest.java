@@ -14,12 +14,14 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 @SpringBootTest(
     properties = {
       "spring.datasource.url=jdbc:h2:mem:simulation;MODE=MySQL;DATABASE_TO_LOWER=TRUE",
       "REALENV_USER_TOKEN=test-user",
+      "REALENV_LOCAL_STAGES=true",
       "REALENV_REVIEWER_TOKEN=test-reviewer",
       "REALENV_MEMBER_ID=guest",
       "REALENV_MEMBER_TOKEN=test-guest"
@@ -27,7 +29,8 @@ import org.springframework.test.web.servlet.MockMvc;
 @AutoConfigureMockMvc
 class SimulationFlowTest {
   @MockBean SimulationWorker worker;
-  @MockBean Clock clock;
+  // Scheduled lease expiry also reads the clock before test setup and between tests.
+  @SpyBean Clock clock;
   @Autowired MockMvc mvc;
   @Autowired Store store;
   @Autowired PlanWriter writer;
@@ -151,6 +154,65 @@ class SimulationFlowTest {
 
   private String launch() throws Exception {
     return send("test-user", "/runs", approved(), 202).path("runId").asText();
+  }
+
+  @Test
+  void onlyProjectLoopbackCanBeDefault() {
+    assertThatThrownBy(() -> approvals.chooseLab(project, input.path("envId").asText()))
+        .isInstanceOf(Fault.class);
+    var labId =
+        approvals
+            .register(
+                project,
+                new ApprovalService.Environment(
+                    "test", "SIM", Map.of("adapter", "jmeter-local-v1"), "none"))
+            .get("id");
+    approvals.chooseLab(project, labId);
+    approvals.chooseLab(project, labId);
+    assertThat(
+            store
+                .mapper
+                .valueToTree(approvals.environments(project))
+                .findValues("defaultLab")
+                .stream()
+                .filter(JsonNode::asBoolean)
+                .count())
+        .isEqualTo(1);
+  }
+
+  @Test
+  void localStageIsAtomicRestrictedAndIdempotent() throws Exception {
+    var detail = plans.detail(plan);
+    var id = detail.cases().get(0).path("id").asText();
+    var stage = new SimulationPolicy.LocalStage(detail.revision(), List.of(List.of(id)), 0);
+    var body = new RunService.StageStart(plan, "VERIFY", stage, null);
+    send("test-user", "/local-stages", new RunService.StageStart(plan, "LOAD", stage, null), 422);
+    send(
+        "test-user",
+        "/local-stages",
+        new RunService.StageStart(
+            plan,
+            "VERIFY",
+            new SimulationPolicy.LocalStage(detail.revision(), List.of(List.of(id, id)), 0),
+            null),
+        422);
+    input.withObject("/scope").set("localStage", store.mapper.valueToTree(stage));
+    send("test-user", "/approvals", input, 422);
+    var pool = Executors.newFixedThreadPool(2);
+    JsonNode response;
+    try {
+      Callable<JsonNode> submit = () -> send("test-user", "/local-stages", body, 202);
+      var first = pool.submit(submit);
+      var second = pool.submit(submit);
+      response = first.get(10, TimeUnit.SECONDS);
+      assertThat(second.get(10, TimeUnit.SECONDS)).isEqualTo(response);
+    } finally {
+      pool.shutdownNow();
+    }
+    assertThat(approvals.list(project)).hasSize(1);
+    assertThat(approvals.list(project).get(0).snapshot().scope().localStage()).isEqualTo(stage);
+    assertThat(runs.get(response.path("runId").asText()).status()).isEqualTo("RUNNING");
+    assertThatThrownBy(() -> runs.startStage("other", body)).isInstanceOf(Fault.class);
   }
 
   @Test

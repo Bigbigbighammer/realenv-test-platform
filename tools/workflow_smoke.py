@@ -13,7 +13,7 @@ from playwright.sync_api import expect, sync_playwright
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def exercise(page):
+def exercise(page, automatic=False):
     def button(name):
         return page.get_by_role("button", name=name, exact=True)
 
@@ -40,6 +40,37 @@ def exercise(page):
     dialog.locator(".primary").click()
     expect(page.locator(".grid.row")).to_have_count(3, timeout=15000)
     expect(stage("生成测试计划")).to_have_attribute("aria-pressed", "true")
+    if automatic:
+        button("环境配置").click()
+        page.get_by_placeholder("例如：回归测试环境").fill("流程验证环境")
+        button("新增环境").click()
+        button("设为默认").click()
+        expect(page.get_by_text("默认执行环境", exact=True)).to_be_visible()
+        button("返回工作台").click()
+        for index in (1, 2, 3):
+            button(f"执行第 {index} 阶段").click()
+            expect(page.locator(".report h3")).to_contain_text(
+                f"第 {index} 阶段", timeout=60000
+            )
+            expect(page.locator(".report .PASS")).to_have_count(1)
+            with page.expect_download() as file:
+                button("导出阶段报告").click()
+            evidence = json.loads(file.value.path().read_text(encoding="utf-8"))
+            assert evidence["approval"]["scope"]["localStage"]["index"] == index - 1
+            assert len(evidence["progress"]["mapping"]) == [2, 1, 12][index - 1]
+            print(name, index, evidence["progress"]["phases"], flush=True)
+            button("最终报告").click()
+            expect(
+                button("导出草稿 JSON" if index < 3 else "导出最终报告 JSON")
+            ).to_be_visible()
+        with page.expect_download() as file:
+            button("导出最终报告 JSON").click()
+        assert (
+            len(json.loads(file.value.path().read_text(encoding="utf-8"))["parts"]) == 3
+        )
+        page.reload()
+        expect(page.locator(".board")).to_contain_text("3 / 3")
+        return
     stage("解析需求").click()
     button("查看用例").first.click()
     expect(page.locator("article .detail")).to_contain_text("5 秒")
@@ -48,9 +79,14 @@ def exercise(page):
     page.locator(".grid.row").click()
     page.get_by_placeholder("填写复核理由").fill("合成样例暂缺处置依据")
     button("暂缓此项").click()
+    button("环境配置").click()
+    page.get_by_placeholder("例如：回归测试环境").fill("手动演练环境")
+    button("新增环境").click()
+    expect(button("设为默认")).to_be_visible()
+    button("返回工作台").click()
     button("发布计划").click()
+    page.get_by_role("button", name="手动申请与历史批次").click()
     page.get_by_label("执行引擎").select_option("jmeter-local-v1")
-    button("登记当前环境").click()
     expect(page.locator(".choice input")).to_have_count(3)
     for item in page.locator(".choice input").all():
         item.check()
@@ -147,7 +183,8 @@ def exercise(page):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--local", action="store_true", required=True)
-    parser.parse_args()
+    parser.add_argument("--automatic", action="store_true")
+    args = parser.parse_args()
     with sync_playwright() as pw:
         browser = pw.chromium.launch(
             channel=os.getenv("REALENV_BROWSER", "chrome"), headless=True
@@ -156,7 +193,7 @@ if __name__ == "__main__":
             page = browser.new_page()
             errors = []
             page.on("pageerror", lambda err: errors.append(str(err)))
-            exercise(page)
+            exercise(page, args.automatic)
             assert not errors, errors
         finally:
             browser.close()
