@@ -2,6 +2,7 @@
 
 import argparse
 import csv
+import json
 import os
 import uuid
 from pathlib import Path
@@ -53,42 +54,84 @@ def exercise(page):
     expect(page.locator(".choice input")).to_have_count(3)
     for item in page.locator(".choice input").all():
         item.check()
-    button("提交申请").click()
-    approval = page.locator(".command").inner_text().split()[-1]
     project = next(
         p
         for p in api.get("projects").raise_for_status().json()["items"]
         if p["name"] == name
     )
-    items = (
-        api.get(f"projects/{project['id']}/resources?kind=APPROVAL")
-        .raise_for_status()
-        .json()["items"]
-    )
-    if (
-        len(items) != 1
-        or items[0]["id"] != approval
-        or items[0]["snapshot"]["scope"]["samples"] != ["demo-file"]
-    ):
-        raise RuntimeError("Unexpected approval in synthetic project")
-    review(
-        f"approvals/{approval}/review",
-        {"decision": "APPROVE", "reason": "Local browser rehearsal"},
-    )
-    button("刷新").click()
-    button("启动批次").click()
-    button("查看本批次报告").click(timeout=60000)
-    expect(stage("测试报告")).to_have_attribute("aria-pressed", "true")
-    expect(page.locator(".report .PASS")).to_have_count(2)
+
+    def execute(index, mode):
+        form = page.locator("#apply-budget")
+        form.get_by_role("button", name="预览 JMeter 脚本").click()
+        with page.expect_download() as script:
+            form.get_by_role("button", name="下载 JMX").click()
+        button("提交申请").click()
+        approval = page.locator(".command").inner_text().split()[-1]
+        items = (
+            api.get(f"projects/{project['id']}/resources?kind=APPROVAL")
+            .raise_for_status()
+            .json()["items"]
+        )
+        if (
+            len(items) != index
+            or items[0]["snapshot"]["mode"] != mode
+            or items[0]["id"] != approval
+            or items[0]["snapshot"]["scope"]["samples"] != ["demo-file"]
+        ):
+            raise RuntimeError("Unexpected approval in synthetic project")
+        review(
+            f"approvals/{approval}/review",
+            {"decision": "APPROVE", "reason": "Local browser rehearsal"},
+        )
+        button("刷新").click()
+        button("启动批次").click()
+        button("查看本批次报告").click(timeout=60000)
+        expect(stage("测试报告")).to_have_attribute("aria-pressed", "true")
+        expect(page.locator(".report .PASS")).to_have_count(2 if index == 1 else 1)
+        with page.expect_download() as actual:
+            button("下载 jmx").click()
+        assert actual.value.path().read_bytes() == script.value.path().read_bytes()
+
+    execute(1, "VERIFY")
     with page.expect_download() as download:
         button("下载 jtl").click()
     with download.value.path().open(encoding="utf-8-sig", newline="") as f:
         rows = list(csv.DictReader(f))
     assert [r["responseCode"] for r in rows] == ["200", "200", "403"]
     assert all(r["success"] == "true" for r in rows)
+    button("最终报告").click()
+    expect(button("导出草稿 JSON")).to_be_visible()
+    button("阶段报告").click()
     button("查看计划用例 AC-07").click()
     expect(stage("生成测试计划")).to_have_attribute("aria-pressed", "true")
     expect(page.locator("article .detail")).to_contain_text("5 秒")
+    page.locator(".phase-cards button").filter(has_text="性能测试").click()
+    page.locator(".phase-plan summary").first.click()
+    button("＋ 添加阶段").click()
+    page.reload()
+    page.locator(".phase-cards button").filter(has_text="性能测试").click()
+    expect(page.locator(".phase-plan summary").first).to_contain_text("3 阶段")
+    with page.expect_download() as plan:
+        button("导出计划").click()
+    phases = json.loads(plan.value.path().read_text(encoding="utf-8"))["phases"]
+    assert len(phases["loadDraft"]["stages"]) == 3
+    assert sum(item["functional"] for item in phases["cases"]) == 2
+    button("申请性能测试").click()
+    execute(2, "LOAD")
+    with page.expect_download() as stage_report:
+        button("导出阶段报告").click()
+    evidence = json.loads(stage_report.value.path().read_text(encoding="utf-8"))
+    assert len(evidence["progress"]["mapping"]) == 20
+    with page.expect_download() as samples:
+        button("下载 jtl").click()
+    with samples.value.path().open(encoding="utf-8-sig", newline="") as f:
+        assert len(list(csv.DictReader(f))) == 20
+    button("最终报告").click()
+    with page.expect_download() as summary:
+        button("导出最终报告 JSON").click()
+    data = json.loads(summary.value.path().read_text(encoding="utf-8"))
+    assert data["final"] and len(data["parts"]) == 2
+    assert [p["count"] for p in data["parts"][1]["phases"]] == [4, 8, 8]
     for width in (390, 1280):
         page.set_viewport_size({"width": width, "height": 850})
         for label in ("解析需求", "生成测试计划", "执行测试", "测试报告"):

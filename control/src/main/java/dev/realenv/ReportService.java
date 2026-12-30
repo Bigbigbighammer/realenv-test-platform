@@ -74,6 +74,8 @@ class ReportService {
             : store.read(row.get("outcome"));
     result.put("cleaned", outcome.path("cleaned").asBoolean());
     result.put("cleanup", outcome.path("cleanup"));
+    result.put("mapping", outcome.path("mapping"));
+    result.put("phases", outcome.path("phases"));
     return result;
   }
 

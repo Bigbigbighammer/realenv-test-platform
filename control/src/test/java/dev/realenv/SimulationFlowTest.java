@@ -35,6 +35,7 @@ class SimulationFlowTest {
   @Autowired ApprovalService approvals;
   @Autowired RunService runs;
   @Autowired LabService lab;
+  @Autowired ScriptService scripts;
   @Autowired ReportService reports;
   @Autowired KnowledgeService knowledge;
   private final Instant start = Instant.parse("2026-06-01T07:00:00Z");
@@ -150,6 +151,19 @@ class SimulationFlowTest {
 
   private String launch() throws Exception {
     return send("test-user", "/runs", approved(), 202).path("runId").asText();
+  }
+
+  @Test
+  void phaseCatalogueExcludesWritesFromPerformanceAndDoesNotApprovePreview() {
+    var cases = store.mapper.valueToTree(scripts.phases(plan)).path("cases");
+    assertThat(cases.get(0).path("functional").asBoolean()).isTrue();
+    assertThat(cases.get(0).path("performance").asBoolean()).isFalse();
+    assertThatThrownBy(
+            () ->
+                scripts.preview(
+                    plan, new ScriptService.Preview("VERIFY", List.of("POST /files"), null)))
+        .isInstanceOf(Fault.class);
+    assertThat(approvals.list(project)).isEmpty();
   }
 
   @Test

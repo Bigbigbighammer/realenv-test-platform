@@ -8,8 +8,21 @@ import org.springframework.web.bind.annotation.*;
 class Plans {
   private final PlanService plans;
 
-  Plans(PlanService plans) {
+  private final ScriptService scripts;
+
+  Plans(PlanService plans, ScriptService scripts) {
+    this.scripts = scripts;
     this.plans = plans;
+  }
+
+  @GetMapping("/{id}/phases")
+  Object phases(@PathVariable String id) {
+    return scripts.phases(id);
+  }
+
+  @PostMapping("/{id}/script")
+  JsonNode preview(@PathVariable String id, @RequestBody ScriptService.Preview request) {
+    return scripts.preview(id, request);
   }
 
   @GetMapping("/{id}")

@@ -17,7 +17,9 @@ from jmeter_plan import (
     PREVIEW,
     UPLOAD,
     compile_jmx,
+    mapping,
     measurements,
+    phase_results,
     rate,
     schedule,
     verdicts,
@@ -301,6 +303,8 @@ class Fixture:
             results = verdicts(self.steps, self.samples, rows, self.browser.observed)
             return {
                 "summary": summary,
+                "mapping": mapping(self.samples),
+                "phases": phase_results(self.samples, rows),
                 "cleanup": cleanup,
                 "jtl": raw,
                 "jmx": xml,

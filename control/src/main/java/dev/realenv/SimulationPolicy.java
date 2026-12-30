@@ -54,7 +54,11 @@ final class SimulationPolicy {
       Instant expiresAt,
       Load load) {}
 
-  record Scenario(String caseId, List<String> routes, boolean included) {}
+  record Scenario(String caseId, List<String> routes, boolean included) {
+    boolean loadable() {
+      return included && routes.size() == 1 && "READ".equals(ACTIONS.get(routes.get(0)));
+    }
+  }
 
   static void validate(Request request, boolean lab) {
     boolean load = lab && "LOAD".equals(request.mode());
@@ -108,8 +112,7 @@ final class SimulationPolicy {
     var ids = new HashSet<String>();
     for (Scenario item : scenarios)
       if (item.included()) {
-        if (item.routes().size() != 1 || !"READ".equals(ACTIONS.get(item.routes().get(0))))
-          throw Fault.bad("压测仅接受完整的单步只读场景");
+        if (!item.loadable()) throw Fault.bad("压测仅接受完整的单步只读场景");
         ids.add(item.caseId());
       }
     if (!ids.equals(load.weights().keySet())
@@ -129,7 +132,14 @@ final class SimulationPolicy {
   }
 
   static List<Scenario> select(PlanService.Detail plan, Scope scope) {
+    var cases = scenarios(plan, scope.routes());
     var covered = new HashSet<String>();
+    for (var item : cases) if (item.included()) covered.addAll(item.routes());
+    if (!covered.containsAll(scope.routes())) throw Fault.bad("请只选择有效用例，并包含该用例的全部动作");
+    return cases;
+  }
+
+  static List<Scenario> scenarios(PlanService.Detail plan, Collection<String> allowed) {
     var cases = new ArrayList<Scenario>();
     for (ObjectNode item : plan.cases()) {
       var routes = new ArrayList<String>();
@@ -145,11 +155,9 @@ final class SimulationPolicy {
       boolean include =
           "READY".equals(item.path("status").asText())
               && !routes.isEmpty()
-              && scope.routes().containsAll(routes);
-      if (include) covered.addAll(routes);
+              && allowed.containsAll(routes);
       cases.add(new Scenario(item.path("id").asText(), List.copyOf(routes), include));
     }
-    if (!covered.containsAll(scope.routes())) throw Fault.bad("请只选择有效用例，并包含该用例的全部动作");
     return List.copyOf(cases);
   }
 

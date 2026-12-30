@@ -115,33 +115,40 @@ class LabService {
     if (first) {
       var snap = run.snapshot();
       var plan = plans.detail(snap.authorization().planId());
-      var steps = new ArrayList<Map<String, Object>>();
-      for (var item : plan.cases()) {
-        String caseId = item.path("id").asText();
-        var routes =
-            snap.actions().stream()
-                .filter(a -> a.caseId().equals(caseId))
-                .map(RunService.Action::route)
-                .toList();
-        if (routes.isEmpty()) continue;
-        steps.add(
-            Map.of(
-                "caseId",
-                caseId,
-                "criterion",
-                item.path("criterionCode").asText(item.path("code").asText()),
-                "routes",
-                routes,
-                "assertion",
-                item.path("assertion"),
-                "expected",
-                item.path("expected").asText(),
-                "authorization",
-                snap.authorization()));
-      }
-      response.put("steps", steps);
+      response.put("steps", steps(plan, snap.authorization(), snap.actions()));
     }
     return response;
+  }
+
+  static List<Map<String, Object>> steps(
+      PlanService.Detail plan,
+      SimulationPolicy.Request authorization,
+      List<RunService.Action> actions) {
+    var steps = new ArrayList<Map<String, Object>>();
+    for (var item : plan.cases()) {
+      String caseId = item.path("id").asText();
+      var routes =
+          actions.stream()
+              .filter(a -> a.caseId().equals(caseId))
+              .map(RunService.Action::route)
+              .toList();
+      if (routes.isEmpty()) continue;
+      steps.add(
+          Map.of(
+              "caseId",
+              caseId,
+              "criterion",
+              item.path("criterionCode").asText(item.path("code").asText()),
+              "routes",
+              routes,
+              "assertion",
+              item.path("assertion"),
+              "expected",
+              item.path("expected").asText(),
+              "authorization",
+              authorization));
+    }
+    return steps;
   }
 
   @Transactional

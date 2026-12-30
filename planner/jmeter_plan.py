@@ -18,6 +18,7 @@ class Sample:
     expected: int
     lane: int = 0
     offset: int = 0
+    phase: int = 1
 
 
 def rate(capacity, reserve, background, approved):
@@ -31,7 +32,7 @@ def schedule(steps):
     load = auth.get("load")
     cases = {s["caseId"]: s for s in steps}
 
-    def sample(case, route, lane=0, offset=0):
+    def sample(case, route, lane=0, offset=0, phase=1):
         if route not in (UPLOAD, PREVIEW, DOWNLOAD):
             raise ValueError("Unknown action")
         check = cases[case].get("assertion") or {}
@@ -40,7 +41,7 @@ def schedule(steps):
             code = int(check["value"])
         if not 100 <= code <= 599:
             raise ValueError("Invalid response code")
-        return Sample(case, route, code, lane, offset)
+        return Sample(case, route, code, lane, offset, phase)
 
     if not load:
         return [sample(c, r) for c, s in cases.items() for r in s["routes"]]
@@ -48,7 +49,7 @@ def schedule(steps):
     balance = dict.fromkeys(sorted(weights), 0)
     result = []
     elapsed = 0
-    for stage in load["stages"]:
+    for phase, stage in enumerate(load["stages"], 1):
         target = stage["targetRps"]
         for i in range(stage["durationSeconds"] * target):
             for key in balance:
@@ -61,6 +62,7 @@ def schedule(steps):
                     cases[case]["routes"][0],
                     i % stage["concurrency"],
                     elapsed + round(1000 * i / target),
+                    phase,
                 )
             )
         elapsed += stage["durationSeconds"] * 1000
@@ -173,6 +175,10 @@ def compile_jmx(samples):
 
 def measurements(text):
     rows = list(csv.DictReader(io.StringIO(text)))
+    return summarize(rows), rows
+
+
+def summarize(rows):
     if not rows:
         raise ValueError("No JTL records")
     times = sorted(int(r["elapsed"]) for r in rows)
@@ -188,7 +194,35 @@ def measurements(text):
         "throughput": round(len(rows) * 1000 / max(1, end - start), 2),
         "durationMs": end - start,
     }
-    return summary, rows
+    return summary
+
+
+def mapping(samples):
+    return [
+        {
+            "label": f"step-{i}",
+            "caseId": s.case,
+            "route": s.route,
+            "http": s.expected,
+            "phase": s.phase,
+            "thread": s.lane + 1,
+            "offsetMs": s.offset,
+        }
+        for i, s in enumerate(samples)
+    ]
+
+
+def phase_results(samples, rows):
+    # Concurrent JMeter lanes may write JTL rows in a different order.
+    recorded = {r["label"]: r for r in rows}
+    if len(recorded) != len(rows) or set(recorded) != {
+        f"step-{i}" for i in range(len(samples))
+    }:
+        raise ValueError("Missing, duplicate or unexpected sampler")
+    groups = {}
+    for i, s in enumerate(samples):
+        groups.setdefault(s.phase, []).append(recorded[f"step-{i}"])
+    return [{"phase": phase, **summarize(group)} for phase, group in groups.items()]
 
 
 def verdicts(steps, samples, rows, observed):

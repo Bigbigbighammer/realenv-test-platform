@@ -152,3 +152,35 @@ def test_conflicts_are_local_to_the_affected_criterion():
     cases = baseline(index(work))
     assert "提取路径冲突" in cases[0]["issue"] and "alternatives" not in cases[0]
     assert not cases[1]["issue"]
+
+
+def test_preview_matches_execution_and_groups_out_of_order_rows(monkeypatch):
+    from jmeter_plan import phase_results
+    from test_planner import client, headers
+
+    monkeypatch.setenv("REALENV_SERVICE_TOKEN", "local-test")
+    path = "/internal/v1/jmeter-preview"
+    steps = [scenario("a", [DOWNLOAD])]
+    stage = {"targetRps": 2, "durationSeconds": 1, "concurrency": 2}
+    steps[0]["authorization"]["load"] = {"weights": {"a": 100}, "stages": [stage, stage]}
+    assert client.post(path, json=steps).status_code == 401
+    response = client.post(path, json=steps, headers=headers)
+    assert response.status_code == 200
+    samples = schedule(steps)
+    assert response.json()["jmx"] == compile_jmx(samples)
+    assert [s["phase"] for s in response.json()["mapping"]] == [1, 1, 2, 2]
+    rows = [
+        dict(
+            label=f"step-{i}",
+            timeStamp=i * 500,
+            elapsed=10 + i,
+            success="false" if i == 3 else "true",
+        )
+        for i in reversed(range(4))
+    ]
+    phases = phase_results(samples, rows)
+    assert [(p["p95Ms"], p["errors"]) for p in phases] == [(11, 0), (13, 1)]
+    with pytest.raises(ValueError):
+        phase_results(samples, rows[:-1] + rows[:1])
+    stage["targetRps"] = 121
+    assert client.post(path, json=steps, headers=headers).status_code == 422

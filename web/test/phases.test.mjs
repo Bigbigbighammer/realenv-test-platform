@@ -1,0 +1,104 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  defaultStages,
+  stageConfig,
+  summarizePhase,
+  finalStatus,
+  phaseBundle,
+} from '../src/phases.js'
+
+const catalog = {
+  cases: [
+    { id: 'a', functional: true, performance: true },
+    { id: 'b', functional: true },
+  ],
+}
+const run = { status: 'COMPLETED', snapshot: { load: { stages: defaultStages() } } }
+const actual = { files: { jmx: 'x', jtl: 'y' }, summary: { count: 2 } }
+const report = {
+  final: true,
+  results: [
+    { caseId: 'a', verdict: 'PASS', actual },
+    { caseId: 'b', verdict: 'FAIL' },
+  ],
+}
+const progress = { cleaned: true, mapping: [{ caseId: 'a' }, { caseId: 'b' }] }
+const functional = summarizePhase(catalog, 'VERIFY', run, report, progress)
+const loadReport = {
+  final: true,
+  results: [{ caseId: 'a', verdict: 'PASS', actual: { ...actual, summary: { count: 12 } } }],
+}
+const loadProgress = {
+  cleaned: true,
+  mapping: Array(12).fill({ caseId: 'a' }),
+  phases: [
+    { phase: 1, count: 4 },
+    { phase: 2, count: 8 },
+  ],
+}
+test('load validates stages, weights and total request budget', () => {
+  const limits = { maxRequests: 12, concurrency: 2, maxRps: 4, errorLimit: 1 }
+  const config = (stages, custom = {}) => stageConfig(stages, ['a'], custom, limits)
+  assert.deepEqual(config(defaultStages()).weights, { a: 100 })
+  for (const input of [
+    [],
+    Array(5).fill(defaultStages()[0]),
+    [...defaultStages(), defaultStages()[0]],
+    [{ ...defaultStages()[0], concurrency: 3 }],
+    [{ ...defaultStages()[0], durationSeconds: 1.5 }],
+  ])
+    assert.throws(() => config(input))
+  assert.throws(() => config(defaultStages(), { a: 99 }))
+})
+test('same plan, environment and sample only, preserving newest-first order', () => {
+  const approvals = ['a', 'b', 'c', 'd'].map((id) => ({
+    id,
+    snapshot: {
+      envId: id === 'c' ? 'other' : 'env',
+      scope: { samples: [id === 'd' ? 'slow' : 'demo'] },
+    },
+  }))
+  const runs = ['b', 'd', 'c', 'a', 'unknown'].map((approvalId) => ({ approvalId, planId: 'p' }))
+  const anchor = runs[3]
+  assert.deepEqual(
+    phaseBundle('p', [...runs, { ...anchor, planId: 'old' }], approvals, anchor).map(
+      (r) => r.approvalId,
+    ),
+    ['b', 'a'],
+  )
+})
+test('final reports distinguish failures from missing phases', () => {
+  const load = summarizePhase(catalog, 'LOAD', run, loadReport, loadProgress)
+  assert.deepEqual(finalStatus([functional, load]), { final: true, verdict: '存在失败' })
+  assert.equal(finalStatus([functional, summarizePhase(catalog, 'LOAD')]).final, false)
+  assert.equal(finalStatus([functional, summarizePhase({ cases: [] }, 'LOAD')]).final, true)
+  assert.equal(finalStatus([]).final, false)
+})
+test('aborted, partial, duplicated and uncleaned results stay drafts', () => {
+  for (const status of ['RUNNING', 'ABORTED', 'FAILED'])
+    assert.equal(
+      summarizePhase(catalog, 'VERIFY', { ...run, status }, report, progress).complete,
+      false,
+    )
+  for (const results of [[report.results[0]], [report.results[0], report.results[0]]])
+    assert.equal(
+      summarizePhase(catalog, 'VERIFY', run, { ...report, results }, progress).complete,
+      false,
+    )
+  for (const change of [
+    { cleaned: false },
+    { mapping: null },
+    { phases: null },
+    {
+      phases: [
+        { phase: 1, count: 5 },
+        { phase: 2, count: 7 },
+      ],
+    },
+  ])
+    assert.equal(
+      summarizePhase(catalog, 'LOAD', run, loadReport, { ...loadProgress, ...change }).complete,
+      false,
+    )
+})

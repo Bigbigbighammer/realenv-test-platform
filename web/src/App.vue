@@ -1,4 +1,6 @@
 <script setup>
+import PhasePlan from './PhasePlan.vue'
+import { defaultStages, stageConfig } from './phases.js'
 import WorkflowSteps from './WorkflowSteps.vue'
 import RequirementsView from './RequirementsView.vue'
 import { workflowStates } from './workflow.js'
@@ -32,6 +34,53 @@ import model from '../../samples/model.md?raw'
 import code from '../../samples/code.md?raw'
 
 const stage = ref(0)
+const catalog = ref(null)
+const draftStages = ref(defaultStages())
+const draftKey = (id) => 'realenv.load.' + id
+const loadStages = computed({
+  get: () => draftStages.value,
+  set: (value) => {
+    draftStages.value = value
+    try {
+      localStorage.setItem(draftKey(plan.value.id), JSON.stringify(value))
+    } catch {
+      problem.value = '浏览器无法保存负载参数，本次修改在刷新后将丢失。'
+    }
+  },
+})
+function restoreDraft(id) {
+  draftStages.value = defaultStages()
+  if (!id) return
+  try {
+    const raw = localStorage.getItem(draftKey(id))
+    if (raw === null) return
+    const saved = JSON.parse(raw)
+    if (
+      !Array.isArray(saved) ||
+      saved.length < 1 ||
+      saved.length > 4 ||
+      saved.some(
+        (s) =>
+          !['targetRps', 'durationSeconds', 'concurrency'].every((k) => Number.isInteger(s[k])),
+      )
+    )
+      throw Error()
+    draftStages.value = saved
+  } catch {
+    problem.value = '无法读取本机负载草稿，已恢复默认阶段。'
+  }
+}
+function exportPlan() {
+  const { cases, limits } = catalog.value
+  const ids = cases.filter((c) => c.performance).map((c) => c.id)
+  const load = ids.length ? stageConfig(loadStages.value, ids, {}, limits) : null
+  downloadPlan({ ...plan.value, phases: { cases, loadDraft: load } })
+}
+const executionPanel = ref(null)
+function executePhase(mode) {
+  stage.value = 2
+  executionPanel.value?.chooseMode(mode)
+}
 const execution = ref({})
 const isNew = ref(false)
 const stages = computed(() => workflowStates(plan.value, execution.value))
@@ -114,6 +163,8 @@ async function loadPlan(id) {
   const data = id ? await request('plans/' + id) : null
   const active = versions.value.find((v) => v.status === 'ACTIVE')
   previous.value = data?.status === 'DRAFT' && active ? await request('plans/' + active.id) : null
+  catalog.value = data ? await request('plans/' + id + '/phases') : null
+  restoreDraft(id)
   execution.value = {}
   stage.value = data ? 1 : 0
   plan.value = data
@@ -244,6 +295,7 @@ function resolveIssue(c, expected) {
       ...(expected ? { expected: { text: expected }, sourceId: c.sourceId } : {}),
       reason: reason.value.trim(),
     })
+    catalog.value = await request('plans/' + plan.value.id + '/phases')
     reason.value = ''
   })
 }
@@ -372,7 +424,7 @@ function resolveIssue(c, expected) {
               <span class="tag" :class="plan.status">{{ labels[plan.status] }}</span>
             </h1>
             <div class="actions plan-actions">
-              <button @click="downloadPlan(plan)">导出计划</button>
+              <button @click="run('导出计划', exportPlan)">导出计划</button>
               <button class="primary" v-if="plan.status === 'ACTIVE'" @click="stage = 2">
                 执行测试
                 <ArrowRight />
@@ -422,6 +474,14 @@ function resolveIssue(c, expected) {
               <progress :value="covered" :max="plan.matrix.length" />
             </div>
           </div>
+          <PhasePlan
+            v-if="catalog"
+            :plan="plan"
+            :catalog="catalog"
+            v-model:stages="loadStages"
+            @inspect="inspect"
+            @execute="executePhase"
+          />
           <details v-if="plan.status === 'DRAFT'" class="review-summary">
             <summary>
               发布前核对 · {{ differences.length }} 项变更 · {{ omitted.length }} 条未覆盖
@@ -577,7 +637,10 @@ function resolveIssue(c, expected) {
           </div>
         </template>
         <SimulationPanel
-          v-if="plan.status !== 'DRAFT'"
+          v-if="plan.status !== 'DRAFT' && catalog"
+          ref="executionPanel"
+          :catalog="catalog"
+          v-model:stages="loadStages"
           v-show="stage >= 2"
           :key="plan.id"
           :plan="plan"

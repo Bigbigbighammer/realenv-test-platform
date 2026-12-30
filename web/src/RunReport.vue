@@ -1,4 +1,6 @@
 <script setup>
+import ScriptMap from './ScriptMap.vue'
+import { modes, downloadText } from './phases.js'
 import { comparable, rates } from './review.js'
 import { computed, onMounted, ref } from 'vue'
 import { request } from './planning.js'
@@ -12,6 +14,7 @@ const props = defineProps({
 const emit = defineEmits(['inspect'])
 const byId = computed(() => new Map(props.plan.cases.map((c) => [c.id, c])))
 const report = ref(null)
+const progress = ref(null)
 const coverage = computed(() => rates(props.plan, report.value))
 const baseline = ref('')
 const prior = ref(null)
@@ -111,13 +114,27 @@ async function record() {
 onMounted(() =>
   perform(async () => {
     report.value = await request('runs/' + props.run.runId + '/report')
+    progress.value = await request('runs/' + props.run.runId + '/progress')
     entries.value = (await request('projects/' + props.project + '/knowledge')).items
   }),
 )
 </script>
 <template>
   <section class="report">
-    <h3>隔离验证报告</h3>
+    <div class="line">
+      <h3>{{ modes[approved.mode] }} · 阶段报告</h3>
+      <button
+        v-if="report && progress"
+        @click="
+          downloadText(
+            run.runId + '-report.json',
+            JSON.stringify({ planId: plan.id, approval: approved, report, progress }, null, 2),
+          )
+        "
+      >
+        导出阶段报告
+      </button>
+    </div>
     <p v-if="error" role="alert">{{ error }}</p>
     <template v-if="report">
       <p>
@@ -143,6 +160,42 @@ onMounted(() =>
           </template>
         </span>
       </div>
+      <ScriptMap
+        v-if="progress?.mapping"
+        :mapping="progress.mapping"
+        :plan="plan"
+        @inspect="emit('inspect', $event)"
+      />
+      <template v-if="approved.load">
+        <h4>负载阶段明细</h4>
+        <div class="scroll" v-if="progress?.phases?.length">
+          <table>
+            <thead>
+              <tr>
+                <th>阶段</th>
+                <th>目标 RPS</th>
+                <th>并发</th>
+                <th>采样</th>
+                <th>P95 ms</th>
+                <th>实测次/秒</th>
+                <th>错误率</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="p in progress.phases" :key="p.phase">
+                <td>{{ p.phase }}</td>
+                <td>{{ approved.load.stages[p.phase - 1].targetRps }}</td>
+                <td>{{ approved.load.stages[p.phase - 1].concurrency }}</td>
+                <td>{{ p.count }}</td>
+                <td>{{ p.p95Ms }}</td>
+                <td>{{ p.throughput }}</td>
+                <td>{{ (100 * p.errorRate).toFixed(2) }}%</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p v-else>缺少分阶段采样证据，无法核对各阶段指标。</p>
+      </template>
       <template v-if="batch">
         <h4>批次指标与原始证据</h4>
         <select
@@ -233,6 +286,13 @@ onMounted(() =>
   </section>
 </template>
 <style scoped>
+.scroll {
+  overflow: auto;
+  white-space: nowrap;
+}
+.line {
+  flex-wrap: wrap;
+}
 .report {
   margin-top: 20px;
   border-top: 1px solid #dae3ee;
