@@ -856,6 +856,7 @@ function resolveIssue(c, expected) {
           :disabled="!!busy"
           :kind="kind"
           v-model="files[kind]"
+          @update:model-value="problem = ''"
         />
         <p>
           共 {{ selectedFiles.length }} / 32 份 · 每份正文最多 {{ textLimit }} 字节，不含 PRD

@@ -60,6 +60,14 @@ def exercise(page):
     button("移除 02-preview.md").click()
     expect(dialog).to_contain_text("已选 1 份")
     add("02-preview.md", "## AC-07\n" + route + rest)
+    prd_input = dialog.get_by_label("产品需求", exact=True)
+    prd_input.set_input_files(
+        {"name": "overflow.md", "mimeType": "text/markdown", "buffer": b"A" * 60001}
+    )
+    dialog.locator(".primary").click()
+    expect(dialog).to_contain_text("去除内嵌图片后正文仍有 60001 字节")
+    button("移除 overflow.md").click()
+    expect(dialog).not_to_contain_text("60001 字节")
     expect(dialog).to_contain_text("16.0 MB")
     with page.expect_request("**/sources") as upload:
         dialog.locator(".primary").click()
