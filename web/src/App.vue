@@ -1,4 +1,9 @@
 <script setup>
+import SourcePicker from './SourcePicker.vue'
+import ApiSources from './ApiSources.vue'
+import CheckEditor from './CheckEditor.vue'
+import { fileProblem } from './apiSources.js'
+import { planKey, readRules, writeRules } from './evidence.js'
 import StageBoard from './StageBoard.vue'
 import EnvironmentSettings from './EnvironmentSettings.vue'
 import { functionalGroups } from './localStages.js'
@@ -113,11 +118,25 @@ function restoreDraft(id) {
     problem.value = '无法读取本机负载草稿，已恢复默认阶段。'
   }
 }
+const rules = ref({})
+const apiFiles = ref([])
+function saveChecks(next, done) {
+  run('保存核验条件', async () => {
+    writeRules(planKey(plan.value.id), next)
+    rules.value = next
+    await nextTick()
+    done()
+  })
+}
 function exportPlan() {
   const { cases, limits } = catalog.value
   const ids = cases.filter((c) => c.performance).map((c) => c.id)
   const load = ids.length ? stageConfig(loadStages.value, ids, {}, limits) : null
-  downloadPlan({ ...plan.value, phases: { cases, groups: groups.value, loadDraft: load } })
+  downloadPlan({
+    ...plan.value,
+    supplementalChecks: rules.value,
+    phases: { cases, groups: groups.value, loadDraft: load },
+  })
 }
 const executionPanel = ref(null)
 const execution = ref({})
@@ -208,7 +227,18 @@ async function loadPlan(id) {
   execution.value = {}
   stage.value = data ? 1 : 0
   plan.value = data
-  if (data) restoreGroups()
+  apiFiles.value = []
+  rules.value = {}
+  if (data) {
+    restoreGroups()
+    rules.value = readRules(planKey(data.id))
+    try {
+      const names = JSON.parse(localStorage.getItem('realenv.apiFiles.' + data.versionId) || '[]')
+      if (Array.isArray(names)) apiFiles.value = names.filter((name) => typeof name === 'string')
+    } catch {
+      problem.value = '无法读取本机文件清单，已按用例引用展示。'
+    }
+  }
   filterCases('ALL')
 }
 async function selectProject(id, target) {
@@ -278,11 +308,14 @@ function startDemo() {
 async function uploadSources() {
   const name = title.value.trim()
   if (!name) throw Error('请填写项目名称')
+  if (selectedFiles.value.length > 32) throw Error('四类资料合计最多 32 份，请先移除多余文件')
   const data = new FormData(),
     manifest = []
   for (const [kind, label] of Object.entries(names)) {
     if (!files.value[kind]?.length) throw Error('请添加' + label)
     for (const file of files.value[kind]) {
+      const invalid = fileProblem(file, kind)
+      if (invalid) throw Error(file.name + ' · ' + invalid)
       manifest.push({ kind, path: kind + '/' + file.name })
       data.append('files', file)
     }
@@ -296,7 +329,16 @@ async function uploadSources() {
     projects.value.unshift(selected)
   }
   await selectProject(selected.id)
-  return (await request('projects/' + selected.id + '/sources', data)).versionId
+  const { versionId } = await request('projects/' + selected.id + '/sources', data)
+  try {
+    localStorage.setItem(
+      'realenv.apiFiles.' + versionId,
+      JSON.stringify(files.value.API.map((f) => 'API/' + f.name)),
+    )
+  } catch {
+    problem.value = '未能在本机保存文件清单，将按计划引用展示。'
+  }
+  return versionId
 }
 function submit(demo = false) {
   run('正在准备资料', async () => {
@@ -482,7 +524,7 @@ function resolveIssue(c, expected) {
         </div>
       </section>
       <template v-if="plan && !settings">
-        <RequirementsView v-if="stage === 0" :plan="plan" @inspect="inspect" />
+        <RequirementsView v-if="stage === 0" :files="apiFiles" :plan="plan" @inspect="inspect" />
         <template v-if="stage === 1">
           <div class="line heading">
             <h1>
@@ -536,6 +578,14 @@ function resolveIssue(c, expected) {
               <progress :value="covered" :max="plan.matrix.length" />
             </div>
           </div>
+          <ApiSources :plan="plan" :files="apiFiles" @inspect="inspect" />
+          <CheckEditor
+            :key="plan.id"
+            :plan="plan"
+            :rules="rules"
+            :disabled="plan.status === 'ARCHIVED' || execution.status === 'RUNNING'"
+            @save="saveChecks"
+          />
           <StageBoard
             v-if="groups.length"
             planning
@@ -722,6 +772,7 @@ function resolveIssue(c, expected) {
             v-if="stage === 2 && catalog && plan.status !== 'ARCHIVED' && groups.length"
             :model-value="groups"
             :environment="executionEnv"
+            :rules="rules"
             :plan="plan"
             :catalog="catalog"
             :levels="loadStages"
@@ -738,6 +789,7 @@ function resolveIssue(c, expected) {
       <SimulationPanel
         v-if="plan && catalog"
         :environments="environments"
+        :rules="rules"
         :execution-env="executionEnv"
         :groups="groups"
         @registered="run('刷新环境', refreshEnvironments)"
@@ -809,19 +861,14 @@ function resolveIssue(c, expected) {
             :readonly="!isNew"
           />
         </label>
-        <label class="upload" v-for="(label, kind) in names" :key="kind">
-          <span>
-            {{ label }}
-            <small>{{ kind }}</small>
-          </span>
-          <input
-            :aria-label="label"
-            type="file"
-            multiple
-            required
-            @change="files[kind] = Array.from($event.target.files)"
-          />
-        </label>
+        <SourcePicker
+          v-for="(label, kind) in names"
+          :key="kind"
+          :label="label"
+          :kind="kind"
+          v-model="files[kind]"
+        />
+        <p>共 {{ selectedFiles.length }} / 32 份 · 每份最多 60000 字节</p>
       </template>
       <p class="error" v-if="problem">{{ problem }}</p>
       <button class="primary" :disabled="!!busy">

@@ -1,3 +1,4 @@
+import { reportForRun } from './evidence.js'
 import { stageList } from './localStages.js'
 import { computed, ref, watch } from 'vue'
 import { request } from './planning.js'
@@ -46,7 +47,16 @@ export function usePhaseReports(props, history, approvals, anchor) {
             const [report, progress] = await Promise.all(
               ['report', 'progress'].map((s) => request('runs/' + run.runId + '/' + s)),
             )
-            return { ...summarizePhase(catalog, mode, run, report, progress), index }
+            return {
+              ...summarizePhase(
+                catalog,
+                mode,
+                run,
+                reportForRun(props.plan, report, run.runId),
+                progress,
+              ),
+              index,
+            }
           }),
         )
         if (active) parts.value = entries

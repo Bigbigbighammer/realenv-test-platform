@@ -1,0 +1,212 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "执行效果核验预留契约",
+    "version": "0.1.0",
+    "description": "仅供设计评审，尚未注册路由。启动批次时固定条件版本，采集结果只返回脱敏摘要和证据标识。"
+  },
+  "x-implementation-status": "reserved",
+  "paths": {
+    "/api/v1/plans/{id}/checks": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      ],
+      "get": {
+        "responses": {
+          "200": {
+            "description": "按用例返回补充核验条件",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanChecks"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "description": "按当前 revision 替换整份配置，成功后返回新版本。仅接收现有用例的描述性预期。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlanChecks"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "更新成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanChecks"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "版本已变化，请重新获取"
+          }
+        }
+      }
+    },
+    "/api/v1/runs/{id}/checks": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      ],
+      "get": {
+        "description": "以 caseId 关联阶段报告 results，按 source 和 expected 匹配执行时的条件。",
+        "responses": {
+          "200": {
+            "description": "当前批次的核验结果",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunChecks"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "PlanChecks": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cases": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": false,
+              "minProperties": 1,
+              "properties": {
+                "ui": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 240
+                },
+                "log": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 240
+                },
+                "db": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 240
+                }
+              }
+            }
+          }
+        },
+        "required": [
+          "revision",
+          "cases"
+        ]
+      },
+      "RunChecks": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "caseId": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "checks": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Observation"
+                  }
+                }
+              },
+              "required": [
+                "caseId",
+                "checks"
+              ]
+            }
+          }
+        },
+        "required": [
+          "revision",
+          "results"
+        ]
+      },
+      "Observation": {
+        "description": "仅在 actual 和 evidenceId 均非空时接受 PASS 或 FAIL。",
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "ui",
+              "log",
+              "db"
+            ]
+          },
+          "expected": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 240
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PASS",
+              "FAIL",
+              "INSUFFICIENT",
+              "UNAVAILABLE"
+            ]
+          },
+          "actual": {
+            "type": "string",
+            "minLength": 1
+          },
+          "evidenceId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "source",
+          "expected",
+          "status"
+        ]
+      }
+    }
+  }
+}

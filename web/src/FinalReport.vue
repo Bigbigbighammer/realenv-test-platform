@@ -1,4 +1,5 @@
 <script setup>
+import EvidenceSummary from './EvidenceSummary.vue'
 import ReportCharts from './ReportCharts.vue'
 import { computed } from 'vue'
 import { downloadText, modes } from './phases.js'
@@ -71,6 +72,13 @@ const excluded = computed(() =>
             name: p.index == null ? modes[p.mode] : '阶段 ' + (p.index + 1),
           }))
       "
+    />
+    <p v-if="parts.some((p) => p.originalOnly)">
+      部分阶段缺少本机核验快照，这些阶段仅统计原始断言和已有观测。
+    </p>
+    <EvidenceSummary
+      :plan="plan"
+      :results="parts.flatMap((p, i) => p.results.map((r) => ({ ...r, stage: i + 1 })))"
     />
     <article v-for="part in parts" :key="part.index ?? part.mode">
       <div class="line">

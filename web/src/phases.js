@@ -69,6 +69,7 @@ export function summarizePhase(catalog, mode, run, report, progress) {
   const complete =
     run?.status === 'COMPLETED' &&
     report?.final &&
+    !results.some((r) => r.incomplete) &&
     verified.length === expected.length &&
     new Set(verified.map((r) => r.caseId)).size === expected.length &&
     actual?.files?.jmx &&
@@ -98,6 +99,7 @@ export function summarizePhase(catalog, mode, run, report, progress) {
               : '通过'
   return {
     mode,
+    originalOnly: report?.originalOnly,
     state,
     required: expected.length,
     verified: verified.length,

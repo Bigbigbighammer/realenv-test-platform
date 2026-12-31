@@ -1,4 +1,5 @@
 <script setup>
+import { channels } from './evidence.js'
 import { computed, ref } from 'vue'
 import { stageList, stageSpec } from './localStages.js'
 import { modes, requestCount } from './phases.js'
@@ -10,6 +11,7 @@ const props = defineProps({
   execution: Object,
   environment: Object,
   planning: Boolean,
+  rules: Object,
 })
 const groups = defineModel({ required: true })
 const emit = defineEmits(['start', 'report', 'inspect'])
@@ -87,6 +89,15 @@ function move(id, index) {
                     0,
                   ) + ' 个请求'
             }}
+          </small>
+          <small v-if="!planning && r.ids.some((id) => rules[id])" class="orange">
+            补充核验未接入 ·
+            {{
+              Object.entries(channels)
+                .filter(([key]) => r.ids.some((id) => rules[id]?.[key]))
+                .map(([, name]) => name)
+                .join('、')
+            }}。缺少证据时无法判定通过。
           </small>
           <small v-if="r.error" class="error">{{ r.error }}</small>
         </div>

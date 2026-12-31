@@ -1,4 +1,5 @@
 <script setup>
+import { runRules, originalOnly, channels } from './evidence.js'
 import { computed, onUnmounted, ref, watch } from 'vue'
 const props = defineProps({
   run: Object,
@@ -6,6 +7,20 @@ const props = defineProps({
   approval: Object,
   plan: Object,
   total: Number,
+})
+const checks = computed(() => {
+  const rules = runRules(props.run.runId)
+  if (!rules) return null
+  const { scope, load } = props.approval
+  const ids = load
+    ? Object.keys(load.weights)
+    : scope.localStage?.groups[scope.localStage.index] ||
+      props.plan.cases
+        .filter((c) => c.status === 'READY' && c.routes?.every((r) => scope.routes.includes(r)))
+        .map((c) => c.id)
+  return ids.flatMap((id) =>
+    Object.entries(rules[id] || {}).map(([key, expected]) => ({ id, key, expected })),
+  )
 })
 const now = ref(Date.now())
 let timer
@@ -78,6 +93,11 @@ const phase = computed(() => {
       </div>
     </div>
     <progress :value="completed" :max="total" />
+    <p>原始断言 · {{ run.status === 'RUNNING' ? '等待采样结束' : '见阶段报告' }}</p>
+    <p v-if="!checks">{{ originalOnly }}</p>
+    <p v-for="c in checks" :key="c.id + c.key">
+      {{ codes.get(c.id) }} · {{ channels[c.key] }} · 未接入 · {{ c.expected }}
+    </p>
     <div class="requests">
       <div v-for="r in [...progress.requests].reverse()" :key="r.ordinal">
         <span>#{{ r.ordinal + 1 }} · {{ codes.get(r.caseId) }}</span>

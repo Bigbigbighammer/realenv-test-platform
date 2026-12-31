@@ -1,4 +1,5 @@
 <script setup>
+import { writeRules, runKey } from './evidence.js'
 import { sameSchedule } from './phases.js'
 import { usePhaseReports } from './usePhaseReports.js'
 import { casesFor, stageConfig, modes, requestCount } from './phases.js'
@@ -22,6 +23,7 @@ const counters = ref(null)
 const loadCases = computed(() => scenarios.value.filter((c) => routes.value.includes(c.steps[0])))
 const props = defineProps({
   stage: Number,
+  rules: Object,
   groups: Array,
   environments: Array,
   executionEnv: Object,
@@ -168,6 +170,7 @@ let follow = ''
 function startLocal(spec) {
   open.value = false
   perform(async () => {
+    const snapshot = props.rules
     const result = await request(
       'local-stages',
       { planId: props.plan.id, ...spec },
@@ -175,6 +178,7 @@ function startLocal(spec) {
     )
     selected.value = result.approvalId
     follow = result.runId
+    recordChecks(result.runId, snapshot)
     reportId.value = ''
     emit('registered')
     await refresh()
@@ -307,13 +311,24 @@ async function apply() {
   selected.value = created.id
   await refresh()
 }
+const snapshotError = ref('')
+function recordChecks(id, snapshot) {
+  snapshotError.value = ''
+  try {
+    if (localStorage.getItem(runKey(id)) === null) writeRules(runKey(id), snapshot)
+  } catch (e) {
+    snapshotError.value = e.message + '。本批次只能查看原始判定。'
+  }
+}
 async function start() {
+  const snapshot = props.rules
   reportId.value = ''
   run.value = await request(
     'runs',
     { planId: props.plan.id, approvalId: selected.value },
     { 'Idempotency-Key': selected.value },
   )
+  recordChecks(run.value.runId, snapshot)
   await checkRun()
 }
 function stopLocal() {
@@ -331,6 +346,7 @@ async function stop() {
 
 <template>
   <section v-if="stage === 3" class="simulation report-view">
+    <p v-if="snapshotError" role="alert">{{ snapshotError }}</p>
     <div class="switches" v-if="reportRun">
       <button :aria-pressed="!finalView" @click="finalView = false">阶段报告</button>
       <button :aria-pressed="finalView" @click="finalView = true">最终报告</button>
@@ -389,6 +405,7 @@ async function stop() {
     </div>
   </section>
   <section v-else class="simulation">
+    <p v-if="snapshotError" role="alert">{{ snapshotError }}</p>
     <p v-if="error" role="alert" class="error">{{ error }}</p>
     <div
       v-if="

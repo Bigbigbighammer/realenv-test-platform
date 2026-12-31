@@ -1,7 +1,8 @@
 <script setup>
+import ApiSources from './ApiSources.vue'
 import { computed } from 'vue'
 import { ArrowRight, FileText } from 'lucide-vue-next'
-const props = defineProps({ plan: Object })
+const props = defineProps({ plan: Object, files: Array })
 defineEmits(['inspect'])
 const requirements = computed(() => {
   const cases = new Map(props.plan.cases.map((c) => [c.id, c]))
@@ -17,6 +18,7 @@ const requirements = computed(() => {
     <h1>解析需求</h1>
     <span class="muted">共 {{ requirements.length }} 条验收条件</span>
   </div>
+  <ApiSources :plan="plan" :files="files" @inspect="$emit('inspect', $event)" />
   <section class="matrix">
     <article v-for="{ code, item, source } in requirements" :key="code">
       <div class="line">

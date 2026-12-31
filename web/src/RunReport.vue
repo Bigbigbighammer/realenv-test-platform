@@ -1,4 +1,6 @@
 <script setup>
+import EvidenceSummary from './EvidenceSummary.vue'
+import { originalOnly, reportForRun } from './evidence.js'
 import ReportCharts from './ReportCharts.vue'
 import ScriptMap from './ScriptMap.vue'
 import { modes, downloadText, targetLabel } from './phases.js'
@@ -124,7 +126,11 @@ async function record() {
 }
 onMounted(() =>
   perform(async () => {
-    report.value = await request('runs/' + props.run.runId + '/report')
+    report.value = reportForRun(
+      props.plan,
+      await request('runs/' + props.run.runId + '/report'),
+      props.run.runId,
+    )
     progress.value = await request('runs/' + props.run.runId + '/progress')
     entries.value = (await request('projects/' + props.project + '/knowledge')).items
   }),
@@ -160,6 +166,8 @@ onMounted(() =>
         {{ approved.scope.target?.revision ?? 0 }}
       </p>
       <ReportCharts :rows="chartRows" :results="report.results" />
+      <p v-if="report.originalOnly">{{ originalOnly }}</p>
+      <EvidenceSummary :plan="plan" :results="report.results" />
       <p v-if="progress?.cleanup?.gatewayOnly">
         仅确认本机网关清理。目标服务的数据需单独核对，页面可见时间没有通过真实页面观测。
       </p>
