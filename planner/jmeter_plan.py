@@ -1,4 +1,4 @@
-"""Compile only the isolated fixture's closed action catalogue to JMeter XML."""
+"""Compile approved cases to gateway-bound JMeter samplers."""
 
 import csv
 import io
@@ -6,6 +6,7 @@ import math
 from dataclasses import dataclass
 from xml.etree import ElementTree as ET
 
+from business_http import gateway_path
 from lab_target import expand, header_names
 
 UPLOAD = "POST /files"
@@ -17,10 +18,15 @@ DOWNLOAD = "GET /files/{id}/download"
 class Sample:
     case: str
     route: str
-    expected: int
+    expected: int | None
     lane: int = 0
     offset: int = 0
     phase: int = 1
+    number: int = 1
+
+    @property
+    def business(self):
+        return self.route not in (UPLOAD, PREVIEW, DOWNLOAD)
 
 
 def rate(capacity, reserve, background, approved):
@@ -34,19 +40,27 @@ def schedule(steps):
     load = auth.get("load")
     cases = {s["caseId"]: s for s in steps}
 
-    def sample(case, route, lane=0, offset=0, phase=1):
-        if route not in (UPLOAD, PREVIEW, DOWNLOAD):
-            raise ValueError("Unknown action")
+    def sample(case, route, lane=0, offset=0, phase=1, number=1):
+        business = route not in (UPLOAD, PREVIEW, DOWNLOAD)
+        if business:
+            gateway_path(route)
+            request = cases[case]["requests"][number - 1]
+            if request["method"] + " " + request["path"] != route:
+                raise ValueError("Request mapping mismatch")
         check = cases[case].get("assertion") or {}
-        code = 403 if route == DOWNLOAD else 200
-        if check.get("metric") == "http.status" and route == cases[case]["routes"][-1]:
+        code = None if business else (403 if route == DOWNLOAD else 200)
+        if check.get("metric") == "http.status" and number == len(cases[case]["routes"]):
             code = int(check["value"])
-        if not 100 <= code <= 599:
+        if code is not None and not 100 <= code <= 599:
             raise ValueError("Invalid response code")
-        return Sample(case, route, code, lane, offset, phase)
+        return Sample(case, route, code, lane, offset, phase, number)
 
     if not load:
-        return [sample(c, r) for c, s in cases.items() for r in s["routes"]]
+        return [
+            sample(c, r, number=i)
+            for c, s in cases.items()
+            for i, r in enumerate(s["routes"], 1)
+        ]
     weights = load["weights"]
     balance = dict.fromkeys(sorted(weights), 0)
     result = []
@@ -130,7 +144,7 @@ def compile_jmx(samples, target=None):
             )
             fields = ET.SubElement(args, "collectionProp", name="Arguments.arguments")
             method, path = s.route.split()
-            if method == "POST":
+            if s.route == UPLOAD:
                 prop(sampler, "HTTPSampler.postBodyRaw", True)
                 arg = ET.SubElement(fields, "elementProp", name="", elementType="HTTPArgument")
                 prop(arg, "HTTPArgument.always_encode", False)
@@ -141,7 +155,7 @@ def compile_jmx(samples, target=None):
                 if any(x.case == s.case and x.route == UPLOAD for x in samples[:index])
                 else "demo-file"
             )
-            path = path.replace("{id}", file_id)
+            path = gateway_path(s.route) if s.business else path.replace("{id}", file_id)
             for key, value in {
                 "domain": "127.0.0.1",
                 "port": "${__P(port,0)}",
@@ -172,9 +186,11 @@ def compile_jmx(samples, target=None):
             check, _ = node(details, "ResponseAssertion", "AssertionGui", "HTTP status")
             prop(check, "Assertion.test_field", "Assertion.response_code")
             prop(check, "Assertion.assume_success", True)
-            ET.SubElement(check, "intProp", name="Assertion.test_type").text = "8"
+            ET.SubElement(check, "intProp", name="Assertion.test_type").text = (
+                "8" if s.expected else "1"
+            )
             patterns = ET.SubElement(check, "collectionProp", name="Asserion.test_strings")
-            prop(patterns, "expected", s.expected)
+            prop(patterns, "expected", s.expected or "2[0-9][0-9]")
             if s.route == PREVIEW:
                 state, _ = node(
                     details, "JSONPathAssertion", "JSONPathAssertionGui", "Preview ready"
@@ -220,7 +236,7 @@ def mapping(samples):
             "label": f"step-{i}",
             "caseId": s.case,
             "route": s.route,
-            "http": s.expected,
+            "http": s.expected or "2xx",
             "phase": s.phase,
             "thread": s.lane + 1,
             "offsetMs": s.offset,
@@ -252,6 +268,8 @@ def verdicts(steps, samples, rows, observed):
         check = step.get("assertion") or {}
         timing = observed.get(case, {})
         actual = {"labels": [r["label"] for r in records], "samples": len(records), **timing}
+        if any(samples[i].business for i in indices):
+            actual["httpStatus"] = [r["responseCode"] for r in records]
         if not records or len(records) != len(indices):
             verdict, reason = "INSUFFICIENT", "采样不完整"
         elif any(r["success"] != "true" for r in records):

@@ -1,4 +1,4 @@
-"""Single-machine worker. Its only target is a fresh in-memory loopback fixture."""
+"""Single-machine worker with a per-run admission gateway."""
 
 import json
 import os
@@ -12,6 +12,7 @@ from pathlib import Path
 
 import httpx
 
+import business_http
 from jmeter_plan import (
     DOWNLOAD,
     PREVIEW,
@@ -140,6 +141,22 @@ class Fixture:
             if self.variant.startswith("defect-")
             and s.get("criterion") == "AC-" + self.variant.removeprefix("defect-")
         }
+        self.requests = {s["caseId"]: s.get("requests") or [] for s in steps}
+        self.outputs = {key: {} for key in self.requests}
+        # Resolve every static parameter before the first potential write.
+        for sample in self.samples:
+            if sample.business:
+                step = self.requests[sample.case][sample.number - 1]
+                placeholders = {
+                    (binding["stepNo"], binding["responsePath"]): "pending"
+                    for binding in step.get("bindings", {}).values()
+                }
+                try:
+                    business_http.prepare(step, self.target.get("variables", {}), placeholders)
+                except (KeyError, ValueError) as exc:
+                    raise ConfigurationError(
+                        "请检查路径参数、输入类型及环境变量，未发送业务请求"
+                    ) from exc
         self.files = {}
         self.browser = Browser(steps, self.variant)
         self.lock = threading.Lock()
@@ -167,7 +184,7 @@ class Fixture:
                 self.end_headers()
                 self.wfile.write(content)
 
-            do_GET = do_POST = serve
+            do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = serve
 
         return Handler
 
@@ -181,12 +198,24 @@ class Fixture:
         index = int(number)
         sample = self.samples[index]
         target = sample.route.replace("{id}", self.files.get(sample.case, "demo-file"))
+        if sample.business:
+            target = sample.route.split()[0] + " " + business_http.gateway_path(sample.route)
         size = int(handler.headers.get("Content-Length", 0))
         if handler.command + " /" + path != target or not 0 <= size <= 64:
             self.halted = True
             return 400, {}
         if sample.route == UPLOAD and handler.rfile.read(size) != b"fixture-image":
             return 400, {}
+        if sample.business:
+            steps = self.requests[sample.case]
+            request = business_http.prepare(
+                steps[sample.number - 1],
+                self.target.get("variables", {}),
+                self.outputs[sample.case],
+            )
+            size = len(request.body) + len(request.path.encode())
+        else:
+            size += len(path.encode()) + 1
         with self.lock:
             if index in self.arrivals:
                 self.halted = True
@@ -205,7 +234,7 @@ class Fixture:
                     "caseId": sample.case,
                     "ordinal": index,
                     "route": sample.route,
-                    "bytes": size + len(path.encode()) + 1,
+                    "bytes": size,
                 }
                 decision = (
                     self.client.post(self.prefix + "admit", json=permit)
@@ -227,6 +256,20 @@ class Fixture:
             if not allowance(self.auth["budget"]["maxRps"]) or self.stop.is_set():
                 self.halted = True
                 return 503, {}
+            if sample.business:
+                required = {
+                    binding["responsePath"]
+                    for step in steps
+                    for binding in step.get("bindings", {}).values()
+                    if binding["stepNo"] == sample.number
+                }
+                code, values = business_http.send(self.base, self.headers, request, required)
+                for key, value in values.items():
+                    self.outputs[sample.case][sample.number, key] = value
+                error = code != sample.expected if sample.expected else not 200 <= code < 300
+                if error and sample.number < len(steps):
+                    self.halted = True
+                return code, {}
             if self.base:
                 code, body = forward(self.base, self.headers, handler.command, path)
                 if sample.route == UPLOAD and code == 200:
@@ -295,6 +338,7 @@ class Fixture:
                 self.browser.done.set()
                 created = len(self.files)
                 self.files.clear()
+                self.outputs.clear()
                 cleanup = {
                     "gatewayOnly": bool(self.base),
                     "created": created,

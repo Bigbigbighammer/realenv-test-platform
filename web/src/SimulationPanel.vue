@@ -532,7 +532,7 @@ async function stop() {
                 提交申请
               </button>
             </form>
-            <p v-else>没有匹配文件服务目录的有效动作。</p>
+            <p v-else>手动演练仅适用于内置样例。业务接口请使用上方分阶段执行。</p>
           </template>
         </div>
         <div class="history">

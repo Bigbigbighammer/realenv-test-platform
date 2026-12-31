@@ -149,6 +149,8 @@ class LabService {
               item.path("criterionCode").asText(item.path("code").asText()),
               "routes",
               routes,
+              "requests",
+              item.path("steps"),
               "assertion",
               item.path("assertion"),
               "expected",

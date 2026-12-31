@@ -29,7 +29,7 @@ export function stageSpec(plan, catalog, groups, levels, index) {
 }
 
 export const readinessLabels = {
-  local: '本机可执行',
+  local: '可生成脚本',
   adapter: '接口待适配',
   manual: '手工核验',
   incomplete: '缺少步骤',

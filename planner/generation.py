@@ -247,7 +247,7 @@ def bindings(steps: list[dict], dependencies: list[int], path: str, rules: dict)
         previous = steps[number - 1]
         route = previous["method"], previous["path"]
         for key, sources in rules.get(route, {}).items():
-            if "{" + key + "}" not in path:
+            if "{" + key + "}" not in path and ":" + key not in path.split("/"):
                 continue
             if key in outputs or len(sources) != 1:
                 raise PlanningError("INVALID_DEPENDENCY")

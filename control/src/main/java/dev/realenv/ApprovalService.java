@@ -171,6 +171,8 @@ class ApprovalService {
     var project = plans.projectOf(planId);
     var scope = stage.scope(plans.detail(planId), mode);
     var env = selected == null ? defaultLab(project) : selected;
+    boolean business = scope.routes().stream().anyMatch(route -> !ACTIONS.containsKey(route));
+    if (business && env == null) throw Fault.bad("请先配置业务接口的 HTTP 测试环境");
     if (env == null) {
       env =
           register(project, new Environment("本机自动演练", "SIM", Map.of("adapter", LAB), "none"))
@@ -179,6 +181,8 @@ class ApprovalService {
     }
     if (!LAB.equals(adapter(project, env))) throw Fault.conflict("请重新选择隔离环境");
     var target = targets.get(project, env);
+    if (business && (target == null || "fixture".equals(target.protocol())))
+      throw Fault.bad("业务接口需要选择已授权的 HTTP 测试环境");
     if (revision != null && revision != (target == null ? 0 : target.revision()))
       throw Fault.conflict("环境已更新，请刷新后执行");
     var now = clock.instant();

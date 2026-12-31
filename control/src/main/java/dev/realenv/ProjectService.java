@@ -126,6 +126,22 @@ class ProjectService {
     if (!seen.containsAll(REQUIRED)) throw Fault.bad("请至少提供产品需求（PRD）和接口契约（API）");
   }
 
+  List<Map<String, String>> documents(String project, String version) {
+    return store.db.query(
+        """
+        select u.kind,u.locator,u.content from source_unit u
+        join source_version v on v.id=u.version_id
+        where v.project_id=? and v.id=? order by u.kind,u.locator
+        """,
+        (r, i) ->
+            Map.of(
+                "kind", r.getString("kind"),
+                "path", store.read(r.getString("locator")).path("path").asText(),
+                "content", r.getString("content")),
+        project,
+        version);
+  }
+
   void requireReadyVersion(String project, String version) {
     store.one(
         "select id from source_version where project_id=? and id=? and status='READY'",

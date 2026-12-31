@@ -201,6 +201,9 @@ onMounted(() =>
         <strong :class="row.verdict">{{ labels[row.verdict] }}</strong>
         <span>
           {{ row.reason }}
+          <template v-if="row.actual?.httpStatus?.length">
+            · HTTP {{ row.actual.httpStatus.join(' → ') }}
+          </template>
           <template v-if="row.actual?.limitMs">
             · {{ row.actual.visibleDelayMs ?? '未观测' }} / {{ row.actual.limitMs }} ms
           </template>

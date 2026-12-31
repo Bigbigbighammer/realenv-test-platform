@@ -1,4 +1,5 @@
 <script setup>
+import ProjectDocuments from './ProjectDocuments.vue'
 import SourcePicker from './SourcePicker.vue'
 import ApiSources from './ApiSources.vue'
 import { automaticChecks } from './verification.js'
@@ -266,7 +267,8 @@ onMounted(() =>
     await selectProject(projects.value.find((p) => p.id === last)?.id || projects.value[0]?.id)
     if (query.get('project') === project.value) {
       if (query.get('view') === 'reports') stage.value = 3
-      settings.value = query.get('view') === 'environments'
+      settings.value =
+        query.get('view') === 'documents' ? 'documents' : query.get('view') === 'environments'
       history.replaceState(null, '', location.pathname)
     }
   }),
@@ -278,6 +280,15 @@ function openImport(fresh) {
   files.value = {}
   problem.value = ''
   dialog.value.showModal()
+}
+function reviseDocuments(items) {
+  openImport(false)
+  const copies = {}
+  for (const item of items) {
+    const list = (copies[item.kind] ||= [])
+    list.push(new File([item.content], item.path.split('/').pop(), { type: 'text/markdown' }))
+  }
+  files.value = copies
 }
 function startDemo() {
   isNew.value = false
@@ -416,8 +427,16 @@ function resolveIssue(c, expected) {
       <button
         v-if="project"
         class="env-nav"
-        :class="{ chosen: settings }"
-        @click="settings = !settings"
+        :class="{ chosen: settings === 'documents' }"
+        @click="settings = settings === 'documents' ? false : 'documents'"
+      >
+        项目文档
+      </button>
+      <button
+        v-if="project"
+        class="env-nav"
+        :class="{ chosen: settings === true }"
+        @click="settings = settings !== true"
       >
         环境配置
       </button>
@@ -472,8 +491,17 @@ function resolveIssue(c, expected) {
           总计划 v{{ number }}
         </template>
       </div>
+      <ProjectDocuments
+        v-if="settings === 'documents'"
+        :key="project"
+        :project="project"
+        :names="names"
+        :current="plan?.versionId"
+        @revise="reviseDocuments"
+        @close="settings = false"
+      />
       <EnvironmentSettings
-        v-if="settings"
+        v-if="settings === true"
         :project="project"
         :items="environments"
         @close="settings = false"
@@ -579,6 +607,7 @@ function resolveIssue(c, expected) {
           <StageBoard
             v-if="groups.length"
             planning
+            :environment="executionEnv"
             :model-value="groups"
             @update:model-value="regroup"
             :plan="plan"
@@ -616,7 +645,7 @@ function resolveIssue(c, expected) {
               {{ label }} · {{ readiness.counts[key] }}
             </button>
             <p v-if="readiness.counts.adapter">
-              已生成接口步骤，当前本机执行器仅支持隔离文件服务。待适配用例不会发送请求。
+              部分接口路径暂不支持自动编译，请核对契约中的路径格式。
             </p>
           </section>
           <div class="line toolbar">
@@ -780,6 +809,9 @@ function resolveIssue(c, expected) {
             </label>
             <small>{{ targetLabel(executionEnv?.target) }}</small>
             <button @click="settings = true">管理环境</button>
+            <small v-if="catalog?.cases.some((c) => c.business && c.functional)">
+              业务请求将发送到所选环境，写入不会自动回滚。仅使用隔离测试数据。
+            </small>
           </div>
           <StageBoard
             v-if="stage === 2 && catalog && plan.status !== 'ARCHIVED' && groups.length"
@@ -795,7 +827,7 @@ function resolveIssue(c, expected) {
             @inspect="inspect"
           />
           <section v-if="!groups.length && stage === 2 && readiness" class="readiness">
-            <p>本机暂无可执行阶段。当前执行器仅支持隔离文件服务。</p>
+            <p>暂无可执行阶段，请检查接口映射及待确认项。</p>
             <template v-for="(label, key) in readinessLabels" :key="key">
               <button v-if="readiness.counts[key]" @click="showCases(key)">
                 查看{{ label }} · {{ readiness.counts[key] }}

@@ -4,7 +4,7 @@ import { verificationTarget } from './verification.js'
 import { channels } from './evidence.js'
 import { computed, ref } from 'vue'
 import { stageList, stageSpec } from './localStages.js'
-import { casesFor, modes, requestCount } from './phases.js'
+import { modes, requestCount } from './phases.js'
 import ScriptMap from './ScriptMap.vue'
 const props = defineProps({
   plan: Object,
@@ -23,6 +23,8 @@ const rows = computed(() =>
   stageList(props.catalog, groups.value).map((item, index) => {
     const run = props.execution.batches?.[index]
     const row = { ...item, index, run }
+    const business = props.catalog.cases.some((c) => c.business && item.ids.includes(c.id))
+    row.needsTarget = business && !['http', 'https'].includes(props.environment?.target?.protocol)
     try {
       return {
         ...row,
@@ -38,7 +40,8 @@ const rows = computed(() =>
 )
 const allFunctional = computed(() => ({
   mode: 'VERIFY',
-  routes: [...new Set(casesFor(props.catalog, 'VERIFY').flatMap((c) => c.steps))],
+  envId: props.environment?.id,
+  stage: { revision: props.plan.revision, groups: [groups.value.flat()], index: 0 },
 }))
 const next = computed(() => rows.value.find((r) => r.run?.status !== 'COMPLETED'))
 const locked = computed(() => props.execution.busy || props.execution.status === 'RUNNING')
@@ -115,6 +118,9 @@ function move(id, index) {
           <small class="unavailable" v-if="r.mode === 'VERIFY' && r.ids.some((id) => rules[id])">
             补充证据采集未接入，缺少证据时无法判定通过。
           </small>
+          <small v-if="!planning && r.needsTarget" class="error">
+            请选择已授权的 HTTP 或 HTTPS 测试环境。
+          </small>
           <small v-if="r.error" class="error">{{ r.error }}</small>
         </div>
         <button v-if="r.spec" @click="preview = preview === r.index ? -1 : r.index">
@@ -129,7 +135,7 @@ function move(id, index) {
           </button>
           <button
             :class="{ primary: r === next }"
-            :disabled="locked || !r.spec"
+            :disabled="locked || !r.spec || r.needsTarget"
             @click="emit('start', r.spec)"
           >
             {{ r.run ? '重跑' : '执行第 ' + (r.index + 1) + ' 阶段' }}

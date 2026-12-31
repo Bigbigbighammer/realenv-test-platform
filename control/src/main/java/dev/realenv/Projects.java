@@ -73,6 +73,11 @@ class Projects {
     return Map.of("items", items);
   }
 
+  @GetMapping("/{project}/sources/{version}/documents")
+  Object documents(@PathVariable String project, @PathVariable String version) {
+    return Map.of("items", projects.documents(project, version));
+  }
+
   @PostMapping("/{project}/sources")
   @ResponseStatus(HttpStatus.CREATED)
   Object upload(

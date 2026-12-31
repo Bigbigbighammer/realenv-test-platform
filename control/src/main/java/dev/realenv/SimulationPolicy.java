@@ -18,7 +18,7 @@ final class SimulationPolicy {
 
   record LocalStage(int revision, List<List<String>> groups, int index) {
     List<String> selected(PlanService.Detail plan, String mode) {
-      var eligible = scenarios(plan, ACTIONS.keySet()).stream().filter(Scenario::included).toList();
+      var eligible = stagedCases(plan).stream().filter(Scenario::included).toList();
       var ids = new HashSet<String>();
       for (var item : eligible) ids.add(item.caseId());
       if (revision != plan.revision()) throw Fault.conflict("计划已更新，请刷新阶段");
@@ -41,7 +41,7 @@ final class SimulationPolicy {
     Scope scope(PlanService.Detail plan, String mode) {
       var ids = selected(plan, mode);
       var routes =
-          scenarios(plan, ACTIONS.keySet()).stream()
+          stagedCases(plan).stream()
               .filter(s -> ids.contains(s.caseId()))
               .flatMap(s -> s.routes().stream())
               .distinct()
@@ -105,9 +105,15 @@ final class SimulationPolicy {
       Instant expiresAt,
       Load load) {}
 
-  record Scenario(String caseId, List<String> routes, boolean included) {
+  record Scenario(String caseId, List<String> routes, boolean included, boolean readOnly) {
+    Scenario(String caseId, List<String> routes, boolean included) {
+      this(caseId, routes, included, false);
+    }
+
     boolean loadable() {
-      return included && routes.size() == 1 && "READ".equals(ACTIONS.get(routes.get(0)));
+      return included
+          && routes.size() == 1
+          && (readOnly || "READ".equals(ACTIONS.get(routes.get(0))));
     }
   }
 
@@ -130,7 +136,12 @@ final class SimulationPolicy {
             : !IDENTITY.samples().equals(scope.samples()))
         || scope.routes() == null
         || scope.routes().isEmpty()
-        || scope.routes().stream().anyMatch(route -> route == null || !ACTIONS.containsKey(route))
+        || scope.routes().stream()
+            .anyMatch(
+                route ->
+                    route == null
+                        || (!ACTIONS.containsKey(route)
+                            && !(lab && scope.localStage() != null && businessRoute(route))))
         || new HashSet<>(scope.routes()).size() != scope.routes().size())
       throw Fault.bad("申请范围超出模拟动作目录、账号、租户或样本");
     Budget budget = request.budget();
@@ -192,13 +203,45 @@ final class SimulationPolicy {
               .map(
                   c ->
                       new Scenario(
-                          c.caseId(), c.routes(), c.included() && ids.contains(c.caseId())))
+                          c.caseId(),
+                          c.routes(),
+                          c.included() && ids.contains(c.caseId()),
+                          c.readOnly()))
               .toList();
     }
     var covered = new HashSet<String>();
     for (var item : cases) if (item.included()) covered.addAll(item.routes());
     if (!covered.containsAll(scope.routes())) throw Fault.bad("请只选择有效用例，并包含该用例的全部动作");
     return cases;
+  }
+
+  static boolean businessRoute(String route) {
+    return route.length() <= 160
+        && route.matches(
+            "(GET|POST|PUT|PATCH|DELETE)"
+                + " (/(?:[a-zA-Z0-9_~-][a-zA-Z0-9_.~-]*|:[a-zA-Z_][a-zA-Z0-9_]*|[{][a-zA-Z_][a-zA-Z0-9_]*[}]))+/?");
+  }
+
+  static List<Scenario> stagedCases(PlanService.Detail plan) {
+    var allowed = new HashSet<>(ACTIONS.keySet());
+    if (!"A".equals(plan.strategy()))
+      for (var item : plan.cases())
+        for (var step : item.path("steps")) {
+          String route = step.path("method").asText() + " " + step.path("path").asText();
+          if (businessRoute(route)) allowed.add(route);
+        }
+    return scenarios(plan, allowed);
+  }
+
+  // A GET can change business state. Only an explicit contract can authorize repetition.
+  private static boolean readOnly(ObjectNode item, List<String> routes) {
+    if (routes.size() != 1 || !routes.get(0).startsWith("GET ")) return false;
+    for (var ref : item.path("refs")) {
+      if (!"API".equals(ref.path("kind").asText())) continue;
+      for (var line : ref.path("lines"))
+        if (line.asText().equals("只读：" + routes.get(0))) return true;
+    }
+    return false;
   }
 
   static List<Scenario> scenarios(PlanService.Detail plan, Collection<String> allowed) {
@@ -218,7 +261,9 @@ final class SimulationPolicy {
           "READY".equals(item.path("status").asText())
               && !routes.isEmpty()
               && allowed.containsAll(routes);
-      cases.add(new Scenario(item.path("id").asText(), List.copyOf(routes), include));
+      cases.add(
+          new Scenario(
+              item.path("id").asText(), List.copyOf(routes), include, readOnly(item, routes)));
     }
     return List.copyOf(cases);
   }

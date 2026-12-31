@@ -18,7 +18,8 @@ class ScriptService {
     }
   }
 
-  record PhaseCase(String id, List<String> steps, boolean functional, boolean performance) {}
+  record PhaseCase(
+      String id, List<String> steps, boolean functional, boolean performance, boolean business) {}
 
   private final PlanService plans;
   private final TargetService targets;
@@ -45,8 +46,15 @@ class ScriptService {
   Map<String, Object> phases(String id) {
     var plan = plans.detail(id);
     var cases =
-        scenarios(plan, ACTIONS.keySet()).stream()
-            .map(s -> new PhaseCase(s.caseId(), s.routes(), s.included(), s.loadable()))
+        stagedCases(plan).stream()
+            .map(
+                s ->
+                    new PhaseCase(
+                        s.caseId(),
+                        s.routes(),
+                        s.included(),
+                        s.loadable(),
+                        s.routes().stream().anyMatch(r -> !ACTIONS.containsKey(r))))
             .toList();
     return Map.of("cases", cases, "limits", LAB_LIMIT, "actions", ACTIONS);
   }
