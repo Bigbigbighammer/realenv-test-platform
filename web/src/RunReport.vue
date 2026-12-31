@@ -1,4 +1,5 @@
 <script setup>
+import ModelInsights from './ModelInsights.vue'
 import EvidenceSummary from './EvidenceSummary.vue'
 import { originalOnly, reportForRun } from './evidence.js'
 import ReportCharts from './ReportCharts.vue'
@@ -167,6 +168,11 @@ onMounted(() =>
       </p>
       <ReportCharts :rows="chartRows" :results="report.results" />
       <p v-if="report.originalOnly">{{ originalOnly }}</p>
+      <ModelInsights
+        :results="report.results"
+        :run-id="run.runId"
+        @refresh="report = reportForRun(plan, $event, run.runId)"
+      />
       <EvidenceSummary :plan="plan" :results="report.results" />
       <p v-if="progress?.cleanup?.gatewayOnly">
         仅确认本机网关清理。目标服务的数据需单独核对，页面可见时间没有通过真实页面观测。
@@ -278,7 +284,7 @@ onMounted(() =>
         >
           下载 {{ kind }}
         </button>
-        <p>在项目根目录导出可编辑报告。需要模型建议时追加 --ai。</p>
+        <p>在项目根目录导出可编辑报告。</p>
         <code>
           python planner/lab_report.py {{ run.runId
           }}{{ baseline ? ' --baseline ' + baseline : '' }}

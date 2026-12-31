@@ -31,6 +31,12 @@ const operators = { eq: '=', lte: '≤', matches: '符合' }
       <span v-if="item.assertion.metric === 'business'">需人工核对</span>
     </div>
   </section>
+  <section v-if="item.reviewSteps?.length" class="steps">
+    <strong>手工核验步骤</strong>
+    <ol>
+      <li v-for="(step, index) in item.reviewSteps" :key="index">{{ step }}</li>
+    </ol>
+  </section>
   <details>
     <summary>查看 {{ item.refs.length }} 处原文依据</summary>
     <section v-for="r in item.refs" :key="r.file + r.line" class="reference">

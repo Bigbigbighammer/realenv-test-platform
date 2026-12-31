@@ -146,6 +146,8 @@ const differences = computed(() => changes(plan.value?.cases || [], previous.val
 const omitted = computed(
   () => plan.value?.matrix.filter((row) => !row.covered).map((row) => row.criterion) || [],
 )
+const modelNotice =
+  '生成时会将本版全部文档正文发送至已配置的大模型服务，可能产生费用。请勿上传敏感信息。'
 const pendingSource = ref(null)
 const fileCount = computed(() =>
   Object.values(files.value).reduce((total, items) => total + items.length, 0),
@@ -325,7 +327,7 @@ function submit(existingVersion) {
       : await uploadSources()
     dialog.value.close()
     if (!plan.value) pendingSource.value = { id: versionId }
-    busy.value = '正在解析需求并生成测试计划'
+    busy.value = '大模型正在分析全部文档、关联接口并生成测试计划，请勿重复提交'
     const id = await createPlan(project.value, versionId)
     await selectProject(project.value, id)
     omittedImages.value = images
@@ -441,7 +443,7 @@ function resolveIssue(c, expected) {
       <div class="muted" v-if="!versions.length">导入后可查看版本记录</div>
       <div class="foot">
         <Monitor />
-        本机演示
+        大模型规划
       </div>
     </aside>
     <main>
@@ -471,7 +473,7 @@ function resolveIssue(c, expected) {
       <WorkflowSteps v-if="!settings" :states="stages" :selected="stage" @select="stage = $event" />
       <section v-if="!settings && !plan && !busy" class="empty">
         <h1>{{ ['解析需求', '生成测试计划', '执行测试', '测试报告'][stage] }}</h1>
-        <p v-if="pendingSource">项目资料已上传，可直接生成测试计划。</p>
+        <p v-if="pendingSource">项目资料已上传。{{ modelNotice }}</p>
         <p v-else>
           {{
             [
@@ -510,7 +512,7 @@ function resolveIssue(c, expected) {
               <button
                 @click="submit(plan.versionId)"
                 :disabled="!!busy"
-                title="使用本版资料生成新草案，保留当前计划"
+                title="使用大模型分析本版全部资料并生成新草案，保留当前计划"
               >
                 重新生成计划
               </button>
@@ -529,6 +531,9 @@ function resolveIssue(c, expected) {
               </button>
             </div>
           </div>
+          <p class="muted" v-if="plan.cases[0]?.model">
+            生成模型 · {{ plan.cases[0].model }}　重新生成会再次提交本版全部资料。
+          </p>
           <div class="summary">
             <div>
               <button class="stat" :aria-pressed="filter === 'ALL'" @click="filterCases('ALL')">
@@ -575,7 +580,7 @@ function resolveIssue(c, expected) {
             @inspect="inspect"
           />
           <p v-if="catalog && !groups.length">
-            暂无可执行阶段，请查看下方用例的覆盖状态与待确认项。
+            当前没有匹配本机执行目录的完整用例。可在下方查看测试步骤、验收条件和待确认项。
           </p>
           <details v-if="plan.status === 'DRAFT'" class="review-summary">
             <summary>
@@ -644,12 +649,20 @@ function resolveIssue(c, expected) {
                 <strong>
                   {{ c.title }}
                   <small class="case-title">
-                    {{ c.role || '角色待定' }} · {{ c.steps?.length || c.routes.length }} 步
+                    {{ c.role || '角色待定' }} ·
+                    {{
+                      c.steps?.length
+                        ? c.steps.length + ' 个请求'
+                        : c.reviewSteps?.length
+                          ? c.reviewSteps.length + ' 步手工核验'
+                          : c.routes.length + ' 个关联接口'
+                    }}
                     <span v-if="c.risk === 'WRITE'">· 含写入</span>
                   </small>
                 </strong>
                 <span class="expectation" :class="{ orange: c.status === 'PENDING' }">
-                  {{ c.status === 'PENDING' ? c.issue : c.expected || '暂未明确' }}
+                  {{ c.expected || c.issue || '暂未明确' }}
+                  <small v-if="c.status === 'PENDING' && c.expected">{{ c.issue }}</small>
                 </span>
                 <span :class="c.status" class="tag">
                   <CheckCircle2 v-if="c.status === 'READY'" />
@@ -814,6 +827,7 @@ function resolveIssue(c, expected) {
         v-model="files[kind]"
         @update:model-value="problem = ''"
       />
+      <p>{{ modelNotice }}</p>
       <p>共 {{ fileCount }} / 32 份 · 每份正文最多 {{ textLimit }} 字节，不含 PRD 内嵌图片</p>
       <p class="error" v-if="problem">{{ problem }}</p>
       <button class="primary" :disabled="!!busy">

@@ -101,3 +101,8 @@ test('known failure takes priority, but missing checks still block finalization'
   assert.equal(phase({}).state, '存在失败')
   assert.equal(phase({ db: 'ready' }).state, '证据不完整')
 })
+
+test('read API routes from Markdown headings without double counting', () => {
+  const ref = { kind: 'API', file: 'api.md', line: 2, title: 'GET /items/:id', lines: [] }
+  assert.deepEqual(apiSources([{ refs: [ref] }])[0].entries[0].routes, [ref.title])
+})

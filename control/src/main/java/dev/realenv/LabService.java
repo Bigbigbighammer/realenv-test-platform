@@ -3,6 +3,7 @@ package dev.realenv;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.time.*;
 import java.util.*;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -26,9 +27,16 @@ class LabService {
   private final ApprovalService approvals;
   private final PlanService plans;
   private final Clock clock;
+  private final ApplicationEventPublisher events;
 
   LabService(
-      Store store, RunService runs, ApprovalService approvals, PlanService plans, Clock clock) {
+      Store store,
+      RunService runs,
+      ApprovalService approvals,
+      PlanService plans,
+      Clock clock,
+      ApplicationEventPublisher events) {
+    this.events = events;
     this.store = store;
     this.runs = runs;
     this.approvals = approvals;
@@ -237,7 +245,8 @@ class LabService {
         || event.observations() == null
         || !event.observations().isObject()
         || !id.equals(event.eventId())) return false;
-    var data = event.observations();
+    com.fasterxml.jackson.databind.node.ObjectNode data = event.observations().deepCopy();
+    data.remove("analysis");
     String body = store.json(data);
     if (body.length() > 2000000) throw Fault.bad("观测数据超限");
     if (store.db.update("update lab_run set outcome=? where run_id=? and outcome is null", body, id)
@@ -263,6 +272,13 @@ class LabService {
                 == (run.snapshot().authorization().load() == null
                     ? run.snapshot().actions().size()
                     : run.snapshot().authorization().load().requests());
+    if (ok
+        && data.hasNonNull("jtl")
+        && "C".equals(plans.detail(run.snapshot().authorization().planId()).strategy())) {
+      data.putObject("analysis").put("status", "PENDING").put("requestedAt", clock.millis());
+      store.db.update("update lab_run set outcome=? where run_id=?", store.json(data), id);
+      events.publishEvent(new ReportAnalysis.Completed(id));
+    }
     runs.finish(
         id,
         run,

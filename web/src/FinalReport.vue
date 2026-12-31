@@ -1,4 +1,5 @@
 <script setup>
+import ModelInsights from './ModelInsights.vue'
 import EvidenceSummary from './EvidenceSummary.vue'
 import ReportCharts from './ReportCharts.vue'
 import { computed } from 'vue'
@@ -98,6 +99,12 @@ const excluded = computed(() =>
         <span>{{ part.summary.throughput }} 次/秒</span>
         <span>采样错误率 {{ (100 * part.summary.errorRate).toFixed(2) }}%</span>
       </div>
+      <ModelInsights
+        v-if="part.runId"
+        :run-id="part.runId"
+        :results="part.results"
+        @refresh="emit('retry')"
+      />
       <button
         v-for="r in part.results.filter((r) => r.verdict !== 'PASS')"
         :key="r.caseId"

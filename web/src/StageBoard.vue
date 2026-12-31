@@ -59,6 +59,9 @@ function move(id, index) {
         {{ rows.length }}
       </strong>
     </div>
+    <p v-if="!planning && plan.strategy === 'C'">
+      采样完成后，模型会根据汇总指标与断言计数生成复测建议。原始请求和日志不会发送。
+    </p>
     <p v-if="planning">
       每个阶段单独出报告。平台根据验收要求自动选择核验方式，待确认项不参与测试。
     </p>

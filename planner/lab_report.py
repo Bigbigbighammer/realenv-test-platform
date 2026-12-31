@@ -13,10 +13,23 @@ from jmeter_plan import measurements
 from provider import Provider
 
 ROOT = Path(__file__).resolve().parents[1]
-PROMPT = """你是隔离样例的复核助手。输入为本轮和可选的基线聚合指标、判定及最大采样间隔。
+PROMPT = """你是隔离样例的复核助手。输入为本轮和可选的基线聚合指标、原始判定。最大采样间隔未提供时不得推断。不推测页面、日志、数据库是否通过。
 用中文返回 JSON 对象，格式 {"observations":["观察"],"hypotheses":["待核查原因"],"checks":["复测建议"],"targetRps":2,"concurrency":1,"durationSeconds":5}。
 三组数组各一到五条，每条少于一百字。禁止判定因果或生产容量，不给出命令，不编造数据。
 只建议下一轮只读复测，速率 1-30、并发 1-4、时长 1-60 均为整数，总请求不超过120。"""
+
+
+class StageMetrics(StrictOutput):
+    count: int = Field(gt=0)
+    errors: int = Field(ge=0)
+    p95Ms: int = Field(ge=0)
+    meanMs: float = Field(ge=0)
+    errorRate: float = Field(ge=0, le=1)
+    throughput: float = Field(ge=0)
+    durationMs: int = Field(ge=0)
+    passed: int = Field(ge=0)
+    failed: int = Field(ge=0)
+    insufficient: int = Field(ge=0)
 
 
 class Advice(StrictOutput):

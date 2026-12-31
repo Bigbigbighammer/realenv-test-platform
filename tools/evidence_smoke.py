@@ -6,7 +6,7 @@ import os
 import uuid
 
 from playwright.sync_api import expect, sync_playwright
-from workflow_smoke import ROOT
+from workflow_smoke import ROOT, require_fixture
 
 
 def exercise(page):
@@ -16,6 +16,7 @@ def exercise(page):
     def stage(name):
         return page.locator("nav").get_by_role("button", name=name, exact=True)
 
+    require_fixture()
     page.goto("http://127.0.0.1:15173/")
     button("新建项目").first.click()
     dialog = page.get_by_role("dialog")

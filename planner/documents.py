@@ -1,4 +1,4 @@
-"""Local source index. Only a bounded projection of it can reach the provider."""
+"""Index bounded Markdown documents and retain source anchors for model citations."""
 
 import re
 from dataclasses import dataclass
@@ -17,13 +17,14 @@ class Section:
     code: str
     title: str
     lines: list[str]
+    extracted: dict[str, str] | None = None
 
     @property
     def routes(self) -> list[str]:
-        return (
-            [line for line in self.lines if ROUTE.fullmatch(line)]
-            if self.unit.kind == "API"
-            else []
+        if self.unit.kind != "API":
+            return []
+        return list(
+            dict.fromkeys(line for line in [self.title, *self.lines] if ROUTE.fullmatch(line))
         )
 
     def values(self, name: str) -> list[str]:
@@ -33,6 +34,8 @@ class Section:
         return sorted(values)
 
     def field(self, name: str) -> str:
+        if self.extracted is not None:
+            return self.extracted[name]
         values = self.values(name)
         return values[0] if len(values) == 1 else ""
 
@@ -53,7 +56,7 @@ def sections(unit: Unit):
         line = raw.strip()
         match = HEADING.match(line)
         if match:
-            if current.lines or current.code:
+            if current.lines or current.code or current.routes:
                 yield current
             heading = match[1]
             ac = AC.match(heading)
@@ -61,7 +64,7 @@ def sections(unit: Unit):
             current = Section(unit, i, code, title or code, [])
         elif line:
             current.lines.append(line)
-    if current.lines or current.code:
+    if current.lines or current.code or current.routes:
         yield current
 
 
@@ -70,6 +73,19 @@ class Index:
     requirements: dict[str, Section]
     evidence: dict[str, Section]
     hints: list[Hint]
+    documents: list[Unit]
+
+
+def redact_examples(unit: Unit) -> Unit:
+    if unit.kind != "API":
+        return unit
+    text = re.sub(
+        r'"(?:password|secret|access[_-]?token|api[_-]?key)"\s*:\s*"(?:[^"\\\n]|\\.)*"',
+        '"[已脱敏字段]":"***"',
+        unit.content,
+        flags=re.I,
+    )
+    return unit.model_copy(update={"content": text})
 
 
 def index(work: Work) -> Index:
@@ -77,6 +93,9 @@ def index(work: Work) -> Index:
     units = [u for u in work.units if work.config.strategy != "B" or u.kind in required]
     if not required <= {u.kind for u in units}:
         raise PlanningError("MISSING_SOURCES")
+    if work.config.strategy == "C":
+        # Do not disclose example credential values or include them in model citations.
+        units = [redact_examples(unit) for unit in units]
     reqs, refs = {}, {}
     for unit in sorted(units, key=lambda u: (u.kind, u.path)):
         for part in sections(unit):
@@ -89,11 +108,16 @@ def index(work: Work) -> Index:
                 if part.code in reqs:
                     raise PlanningError("DUPLICATE_CRITERION")
                 reqs[part.code] = part
-    if not reqs or len(reqs) > 300:
+    if (not reqs and work.config.strategy != "C") or len(reqs) > 300:
         raise PlanningError("NO_CRITERIA" if not reqs else "TOO_MANY_CRITERIA")
     if work.config.useKnowledge and (work.config.strategy != "C" or not work.knowledge):
         raise PlanningError("MISSING_SOURCES")
-    return Index(reqs, refs, work.knowledge if work.config.useKnowledge else [])
+    return Index(
+        reqs,
+        refs,
+        work.knowledge if work.config.useKnowledge else [],
+        units if work.config.strategy == "C" else [],
+    )
 
 
 def terms(text: str):

@@ -75,6 +75,14 @@ if __name__ == "__main__":
             if sock.connect_ex(("127.0.0.1", port)) == 0:
                 sys.exit(f"Local port {port} is busy")
     stop.unlink(missing_ok=True)
+    marker = ROOT / ".local" / "model-fixture"
+    marker.unlink(missing_ok=True)
+    model_env = {}
+    if "--fixture-model" in sys.argv:
+        from model_fixture import start_fixture
+
+        model_env = start_fixture()
+        print("Using local synthetic model fixture only", flush=True)
     db = database()
     reviewer = secrets.token_hex(32)
     # Local role simulation only. Keep the review token outside Vite's served roots.
@@ -99,6 +107,7 @@ if __name__ == "__main__":
             REALENV_SERVICE_TOKEN=service,
             LANGCHAIN_TRACING_V2="false",
             LANGSMITH_TRACING="false",
+            **model_env,
         )
         home = ROOT / ".local" / "jmeter-home"
         if home.is_file():
@@ -144,6 +153,8 @@ if __name__ == "__main__":
             )
         start("web", ["node", "node_modules/vite/bin/vite.js"], REALENV_USER_TOKEN=user)
         wait_for("http://127.0.0.1:15173/api/v1/projects", {"X-RealEnv": "workbench"})
+        if model_env:
+            marker.touch()
         print("Ready at http://127.0.0.1:15173  |  Ctrl+C to stop", flush=True)
         while all(p.poll() is None for p in children):
             if stop.exists():
@@ -153,6 +164,7 @@ if __name__ == "__main__":
     except KeyboardInterrupt:
         pass
     finally:
+        marker.unlink(missing_ok=True)
         review_file.unlink(missing_ok=True)
         for child in reversed(children):
             if child.poll() is None:

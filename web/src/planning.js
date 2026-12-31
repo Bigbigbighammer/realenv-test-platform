@@ -1,6 +1,6 @@
 const errors = {
   PLANNER_OFFLINE: '规划服务未连接，请检查进程状态',
-  CHECK_CRITERIA: '请核对 PRD 中的 AC 编号，确保存在且不重复',
+  CHECK_CRITERIA: '请确认 PRD 含有 Markdown 章节标题和验收内容，已有 AC 编号不能重复',
   MODEL_CONFIG: '规划服务未配置可用的模型地址或密钥',
   MODEL_AUTH: '模型鉴权失败，请检查服务端凭据',
   MODEL_BALANCE: '模型账户余额不足',
@@ -9,9 +9,9 @@ const errors = {
   MODEL_UNAVAILABLE: '模型服务不可用，请检查网络与模型配置',
   MODEL_OUTPUT: '模型返回内容不符合用例结构，已拒绝入库',
   INCOMPLETE_PLAN: '模型遗漏或重复了验收条件，未生成计划',
-  INVALID_REFERENCE: '模型引用未提供的资料或路由，未生成计划',
+  INVALID_REFERENCE: '模型给出的预期、原文或接口引用无法核实，未生成计划',
   INVALID_DEPENDENCY: '模型生成了无效的步骤依赖',
-  CONTEXT_LIMIT: '模型规划最多 24 条验收条件，单批资料最多 4 万字符，请精简资料',
+  CONTEXT_LIMIT: '模型规划最多 24 条验收条件，单次输入含引用索引最多 4 万字符，请精简资料',
   SENSITIVE_INPUT: '检测到疑似敏感内容，已阻止发送，请先脱敏',
   MISSING_SOURCES: '请提供产品需求和接口契约',
   INTERRUPTED: '服务重启中断了模型任务，未自动重试',
@@ -38,8 +38,8 @@ export async function createPlan(project, versionId) {
     'projects/' + project + '/plans',
     {
       versionId,
-      // The demo only uses local planning. Never send uploaded material to a model.
-      strategy: 'A',
+      // Use the full-document planner for imports, resumed projects and regeneration.
+      strategy: 'C',
       useKnowledge: false,
     },
     { 'Idempotency-Key': crypto.randomUUID() },
@@ -49,7 +49,7 @@ export async function createPlan(project, versionId) {
     const job = await request('jobs/' + ack.jobId)
     if (job.status === 'SUCCEEDED') return job.planId
     if (job.status === 'FAILED') throw Error(errors[job.errorCode] || '规划失败，请检查资料格式')
-    await new Promise((resolve) => setTimeout(resolve, 500))
+    await new Promise((resolve) => setTimeout(resolve, 1200))
   }
   throw Error('任务仍在处理，稍后刷新查看最新计划，请勿重复提交')
 }

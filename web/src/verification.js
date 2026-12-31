@@ -37,7 +37,7 @@ export function automaticChecks(cases) {
   const rules = {}
   for (const item of cases) {
     if (item.status !== 'READY') continue
-    const checks = supplemental(item)
+    const checks = item.checks ?? supplemental(item)
     if (Object.keys(checks).length) rules[item.id] = checks
   }
   return rules

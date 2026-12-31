@@ -12,6 +12,7 @@ from documents import Index, index
 from domain import PlanningError, Work
 from generation import baseline, generate
 from jmeter_plan import compile_jmx, mapping, schedule
+from lab_report import StageMetrics, suggest
 from lab_target import probe
 from provider import Provider
 
@@ -53,6 +54,15 @@ def authorize(authorization: str):
     token = os.getenv("REALENV_SERVICE_TOKEN")
     if not token or not secrets.compare_digest(authorization, "Bearer " + token):
         raise HTTPException(401, "UNAUTHORIZED")
+
+
+@app.post("/internal/v1/report-analysis")
+def report_analysis(metrics: StageMetrics, authorization: str = Header(default="")):
+    authorize(authorization)
+    try:
+        return suggest(metrics.model_dump())
+    except PlanningError as exc:
+        raise HTTPException(422, str(exc)) from None
 
 
 @app.post("/internal/v1/environment-check")

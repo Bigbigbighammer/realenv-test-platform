@@ -56,3 +56,10 @@ test('identify affirmative and negative expectations while skipping unnecessary 
     { upload: { db: '数据库状态为 READY' } },
   )
 })
+
+test('explicit model checks take precedence even when empty', () => {
+  const item = { ...upload, expected: '页面应显示结果', assertion: null }
+  assert.deepEqual(automaticChecks([{ ...item, checks: {} }]), {})
+  const checks = { log: '记录完成事件' }
+  assert.deepEqual(automaticChecks([{ ...item, checks }]), { upload: checks })
+})

@@ -13,6 +13,13 @@ from playwright.sync_api import expect, sync_playwright
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def require_fixture():
+    if not (ROOT / ".local" / "model-fixture").is_file():
+        raise RuntimeError(
+            "Start tools/dev.py --fixture-model for offline browser tests"
+        )
+
+
 def exercise(page, automatic=False):
     def button(name):
         return page.get_by_role("button", name=name, exact=True)
@@ -21,6 +28,7 @@ def exercise(page, automatic=False):
         return page.locator("nav").get_by_role("button", name=name, exact=True)
 
     name = "四步隔离 " + uuid.uuid4().hex[:10]
+    require_fixture()
     page.goto("http://127.0.0.1:15173/")
     button("新建项目").first.click()
     dialog = page.get_by_role("dialog")
@@ -37,7 +45,7 @@ def exercise(page, automatic=False):
         picker.set_input_files(ROOT / "samples" / (kind + ".md"))
     with page.expect_request("**/plans") as planning:
         button("创建项目并生成测试计划").click()
-    assert planning.value.post_data_json["strategy"] == "A"
+    assert planning.value.post_data_json["strategy"] == "C"
     assert planning.value.post_data_json["useKnowledge"] is False
     expect(dialog).not_to_be_visible()
     expect(page.locator(".grid.row")).to_have_count(3, timeout=15000)
@@ -61,6 +69,9 @@ def exercise(page, automatic=False):
             expect(page.locator(".activity")).to_be_visible(timeout=10000)
             expect(page.locator(".report h3")).to_contain_text(
                 f"第 {index} 阶段", timeout=60000
+            )
+            expect(page.locator(".report .insights")).to_contain_text(
+                "本机样例采样完成", timeout=15000
             )
             expect(page.locator(".report .PASS")).to_have_count(1)
             expect(page.locator(".report .charts .bar-row")).to_have_count(
@@ -157,7 +168,7 @@ def exercise(page, automatic=False):
     button("最终报告").click()
     expect(button("导出草稿 JSON")).to_be_visible()
     button("阶段报告").click()
-    button("查看计划用例 AC-07").click()
+    button("查看计划用例 AC-07-01").click()
     expect(stage("生成测试计划")).to_have_attribute("aria-pressed", "true")
     expect(page.locator("article .detail")).to_contain_text("5 秒")
     page.locator(".load-plan summary").first.click()

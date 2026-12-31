@@ -75,7 +75,13 @@ export function apiSources(cases, names = []) {
         entries.set(ref.line, {
           ref,
           cases: [],
-          routes: ref.lines.filter((line) => /^(GET|POST|PATCH|PUT|DELETE) \/\S*$/.test(line)),
+          routes: [
+            ...new Set(
+              [ref.title, ...ref.lines].filter((line) =>
+                /^(GET|POST|PATCH|PUT|DELETE) \/\S*$/.test(line),
+              ),
+            ),
+          ],
         })
       entries.get(ref.line).cases.push(item)
     }

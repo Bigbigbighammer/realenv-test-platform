@@ -68,7 +68,21 @@ class Decision(StrictOutput):
     links: list[Link] = Field(max_length=12)
     scenarios: list[Scenario] = Field(max_length=3)
     uncertainty: str = Field(default="", max_length=250)
+    reviewSteps: list[Text] = Field(default_factory=list, max_length=6)
+    checks: dict[Literal["ui", "log", "db"], Text] = Field(default_factory=dict)
 
 
 class Proposal(StrictOutput):
-    decisions: list[Decision] = Field(min_length=1, max_length=6)
+    # Validate the envelope first, then validate each decision before use.
+    decisions: list[dict] = Field(min_length=1, max_length=6)
+
+
+class Acceptance(StrictOutput):
+    section: Text
+    role: str = Field(max_length=64)
+    action: Text
+    expected: Text
+
+
+class Extraction(StrictOutput):
+    requirements: list[Acceptance] = Field(min_length=1, max_length=24)
