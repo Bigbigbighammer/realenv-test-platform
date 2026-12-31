@@ -71,12 +71,11 @@ def exercise(page):
     expect(dialog).to_contain_text("16.0 MB")
     with page.expect_request("**/sources") as upload:
         dialog.locator(".primary").click()
-    expect(dialog).to_contain_text("移除 1 处内嵌图片数据")
+    expect(page.locator("main")).to_contain_text("移除 1 处内嵌图片数据", timeout=15000)
     length = int(upload.value.header_value("content-length") or 0)
     print("Multipart bytes", length)
     assert 0 < length < 60000
-    expect(dialog.get_by_text("规划策略", exact=True)).to_be_visible()
-    dialog.locator(".primary").click()
+    expect(dialog).not_to_be_visible()
     expect(page.locator(".grid.row")).to_have_count(3, timeout=15000)
     for label in ["解析需求", "生成测试计划"]:
         stage(label).click()

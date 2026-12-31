@@ -16,7 +16,7 @@ import { computed, ref, onMounted, nextTick } from 'vue'
 import {
   Layers3,
   FolderOpen,
-  FlaskConical,
+  Monitor,
   ArrowRight,
   Plus,
   FileUp,
@@ -31,8 +31,7 @@ import {
   ChevronDown,
   Search,
 } from 'lucide-vue-next'
-import { request, createPlan, downloadPlan, strategies } from './planning.js'
-import StrategyPicker from './StrategyPicker.vue'
+import { request, createPlan, downloadPlan } from './planning.js'
 import CaseSteps from './CaseSteps.vue'
 import SimulationPanel from './SimulationPanel.vue'
 import prd from '../../samples/prd.md?raw'
@@ -147,9 +146,9 @@ const differences = computed(() => changes(plan.value?.cases || [], previous.val
 const omitted = computed(
   () => plan.value?.matrix.filter((row) => !row.covered).map((row) => row.criterion) || [],
 )
-const prepared = ref('')
-const selectedFiles = computed(() =>
-  Object.keys(names).flatMap((k) => Array.from(files.value[k] || [], (f) => k + '/' + f.name)),
+const pendingSource = ref(null)
+const fileCount = computed(() =>
+  Object.values(files.value).reduce((total, items) => total + items.length, 0),
 )
 
 const names = { PRD: '产品需求', API: '接口契约', MODEL: '数据模型', CODE: '参考代码' }
@@ -192,11 +191,6 @@ const visible = computed(
           .includes(query.value.trim().toLowerCase()),
     ) || [],
 )
-const strategy = ref('A')
-const reuse = ref(false)
-const hints = ref([])
-const entryIds = ref([])
-const mode = computed(() => plan.value?.strategy || 'A')
 async function run(message, fn) {
   if (busy.value) return
   busy.value = message
@@ -210,6 +204,7 @@ async function run(message, fn) {
   }
 }
 async function loadPlan(id) {
+  omittedImages.value = 0
   settings.value = false
   const data = id ? await request('plans/' + id) : null
   const active = versions.value.find((v) => v.status === 'ACTIVE')
@@ -240,10 +235,16 @@ async function selectProject(id, target) {
   project.value = id
   plan.value = null
   versions.value = []
+  pendingSource.value = null
+  omittedImages.value = 0
   if (!id) return
   await refreshEnvironments()
   localStorage.setItem('realenv.project', id)
   versions.value = (await request('projects/' + id + '/resources?kind=PLAN')).items
+  if (!versions.value.length && !target) {
+    const sources = await request('projects/' + id + '/resources?kind=SOURCE')
+    pendingSource.value = sources.items.find((source) => source.status === 'READY')
+  }
   await loadPlan(target || versions.value[0]?.id)
 }
 onMounted(() =>
@@ -259,33 +260,16 @@ onMounted(() =>
     }
   }),
 )
-async function openImport(fresh, sameSource = false) {
-  prepared.value = ''
+function openImport(fresh) {
   isNew.value = fresh || !current.value
-  reuse.value = sameSource
-  strategy.value = sameSource ? (mode.value === 'B' ? 'C' : 'B') : 'A'
   dialog.value.querySelector('form').reset()
   title.value = fresh ? '' : current.value?.name || ''
   files.value = {}
   problem.value = ''
   dialog.value.showModal()
-  hints.value = []
-  entryIds.value = []
-  if (sameSource) {
-    const id = project.value
-    try {
-      const result = await request('projects/' + id + '/knowledge')
-      if (id === project.value && reuse.value) hints.value = result.items
-    } catch (err) {
-      problem.value = err.message
-    }
-  }
 }
 function startDemo() {
-  prepared.value = ''
-  strategy.value = 'A'
   isNew.value = false
-  reuse.value = false
   title.value = '文件服务示例'
   files.value = Object.fromEntries(
     Object.entries({ prd, api, model, code }).map(([key, text]) => [
@@ -293,13 +277,13 @@ function startDemo() {
       [new File([text], key + '.md', { type: 'text/markdown' })],
     ]),
   )
-  submit(true)
+  submit()
 }
 async function uploadSources() {
   const name = title.value.trim()
   if (!name) throw Error('请填写项目名称')
-  if (selectedFiles.value.length > 32) throw Error('四类资料合计最多 32 份，请先移除多余文件')
-  omittedImages.value = 0
+  if (fileCount.value > 32) throw Error('四类资料合计最多 32 份，请先移除多余文件')
+  let images = 0
   const data = new FormData(),
     manifest = []
   for (const [kind, label] of Object.entries(names)) {
@@ -309,7 +293,7 @@ async function uploadSources() {
     }
     for (const file of files.value[kind]) {
       const source = await prepareSource(file, kind)
-      omittedImages.value += source.images
+      images += source.images
       manifest.push({ kind, path: kind + '/' + file.name })
       data.append('files', source.file)
     }
@@ -332,26 +316,19 @@ async function uploadSources() {
   } catch {
     problem.value = '未能在本机保存文件清单，将按计划引用展示。'
   }
-  return versionId
+  return { versionId, images }
 }
-function submit(demo = false) {
+function submit(existingVersion) {
   run('正在准备资料', async () => {
-    const chosen = strategy.value
-    if (!reuse.value && !prepared.value) {
-      prepared.value = await uploadSources()
-      if (!demo) return
-    }
-    const version = reuse.value ? plan.value.versionId : prepared.value
+    const { versionId, images } = existingVersion
+      ? { versionId: existingVersion, images: 0 }
+      : await uploadSources()
     dialog.value.close()
-    busy.value =
-      chosen + ' 组 · ' + (chosen === 'A' ? '核对验收条件' : '正在关联资料和生成用例，请勿重复提交')
-    const id = await createPlan(
-      project.value,
-      version,
-      chosen,
-      reuse.value && chosen === 'C' ? entryIds.value : [],
-    )
+    if (!plan.value) pendingSource.value = { id: versionId }
+    busy.value = '正在解析需求并生成测试计划'
+    const id = await createPlan(project.value, versionId)
     await selectProject(project.value, id)
+    omittedImages.value = images
   })
 }
 function filterCases(status) {
@@ -446,7 +423,7 @@ function resolveIssue(c, expected) {
         @change="run('切换计划', () => loadPlan($event.target.value))"
       >
         <option v-for="v in versions" :value="v.id" :key="v.id">
-          {{ v.strategy }} v{{ v.version }} · {{ labels[v.status] }}
+          v{{ v.version }} · {{ labels[v.status] }}
         </option>
       </select>
       <button
@@ -458,13 +435,13 @@ function resolveIssue(c, expected) {
         @click="run('切换计划', () => loadPlan(v.id))"
       >
         <FileText />
-        {{ v.strategy }} 组 · v{{ v.version }}
+        测试计划 v{{ v.version }}
         <span class="tag" :class="v.status">{{ labels[v.status] }}</span>
       </button>
       <div class="muted" v-if="!versions.length">导入后可查看版本记录</div>
       <div class="foot">
-        <FlaskConical />
-        {{ mode }} 组 · {{ strategies[mode].title }}
+        <Monitor />
+        本机演示
       </div>
     </aside>
     <main>
@@ -482,8 +459,6 @@ function resolveIssue(c, expected) {
         <template v-if="plan && !settings">
           <span>/</span>
           总计划 v{{ number }}
-          <span>/</span>
-          {{ mode }} 组 · {{ plan.cases[0]?.model || '规则基线' }}
         </template>
       </div>
       <EnvironmentSettings
@@ -496,7 +471,8 @@ function resolveIssue(c, expected) {
       <WorkflowSteps v-if="!settings" :states="stages" :selected="stage" @select="stage = $event" />
       <section v-if="!settings && !plan && !busy" class="empty">
         <h1>{{ ['解析需求', '生成测试计划', '执行测试', '测试报告'][stage] }}</h1>
-        <p>
+        <p v-if="pendingSource">项目资料已上传，可直接生成测试计划。</p>
+        <p v-else>
           {{
             [
               '上传产品需求和接口契约即可解析需求，可选传数据模型和参考代码。',
@@ -507,9 +483,13 @@ function resolveIssue(c, expected) {
           }}
         </p>
         <div class="actions">
-          <button class="primary" @click="openImport(!current)">
+          <button v-if="pendingSource" class="primary" @click="submit(pendingSource.id)">
+            用已上传资料生成计划
+            <ArrowRight />
+          </button>
+          <button :class="{ primary: !pendingSource }" @click="openImport(!current)">
             <FileUp />
-            {{ current ? '导入项目资料' : '新建项目' }}
+            {{ pendingSource ? '重新上传资料' : current ? '导入项目资料' : '新建项目' }}
           </button>
           <button @click="startDemo">
             试用文件服务示例
@@ -527,7 +507,13 @@ function resolveIssue(c, expected) {
             </h1>
             <div class="actions plan-actions">
               <button @click="run('导出计划', exportPlan)">导出计划</button>
-              <button @click="openImport(false, true)" :disabled="!!busy">同版重跑</button>
+              <button
+                @click="submit(plan.versionId)"
+                :disabled="!!busy"
+                title="使用本版资料生成新草案，保留当前计划"
+              >
+                重新生成计划
+              </button>
               <button @click="openImport(false)" :disabled="!!busy">
                 <FileUp />
                 导入新版
@@ -572,6 +558,9 @@ function resolveIssue(c, expected) {
               <progress :value="covered" :max="plan.matrix.length" />
             </div>
           </div>
+          <p v-if="omittedImages" class="muted" role="status">
+            已在本机移除 {{ omittedImages }} 处内嵌图片数据，保留图片说明。图片内容不参与需求解析。
+          </p>
           <ApiSources :plan="plan" :files="apiFiles" @inspect="inspect" />
           <StageBoard
             v-if="groups.length"
@@ -800,84 +789,35 @@ function resolveIssue(c, expected) {
   <dialog ref="dialog">
     <form @submit.prevent="submit()">
       <div class="line">
-        <h2>
-          {{
-            reuse
-              ? '同一资料版本重新规划'
-              : prepared
-                ? '核对资料与规划策略'
-                : isNew
-                  ? '新建项目'
-                  : '导入新版'
-          }}
-        </h2>
-        <button type="button" class="icon" @click="dialog.close()"><X /></button>
+        <h2>{{ isNew ? '新建项目' : '导入新版' }}</h2>
+        <button type="button" class="icon" :disabled="!!busy" @click="dialog.close()"><X /></button>
       </div>
-      <StrategyPicker v-if="reuse || prepared" v-model="strategy" />
-      <section v-if="prepared">
-        <strong>{{ strategy }} 组 · 已识别 {{ selectedFiles.length }} 个文件</strong>
-        <p v-if="omittedImages">
-          已在本机移除 {{ omittedImages }} 处内嵌图片数据，保留图片说明。图片内容不参与需求解析。
-        </p>
-        <p>资料版本 {{ prepared }}</p>
-        <ul>
-          <li v-for="name in selectedFiles" :key="name">{{ name }}</li>
-        </ul>
-        <p>请核对分类后生成计划。B/C 组会调用已配置的模型。</p>
-      </section>
-      <fieldset v-if="reuse && strategy === 'C' && hints.length">
-        <legend>选用已审核经验（最多五条）</legend>
-        <label v-for="hint in hints" :key="hint.id">
-          <input
-            type="checkbox"
-            v-model="entryIds"
-            :value="hint.id"
-            :disabled="entryIds.length >= 5 && !entryIds.includes(hint.id)"
-          />
-          {{ hint.action }} · {{ hint.note }}
-        </label>
-      </fieldset>
-      <p v-if="reuse">
-        复用「{{ current.name }}」总计划 v{{ number }} 的原始资料。新草案不会覆盖现有计划。
+      <p>
+        产品需求和接口契约必填。数据模型和参考代码可分别选填。每类支持多份 UTF-8 Markdown 文件。
       </p>
-      <template v-else-if="!prepared">
-        <p>
-          产品需求和接口契约必填。数据模型和参考代码可分别选填。每类支持多份 UTF-8 Markdown 文件。
-        </p>
-        <label>
-          项目名称
-          <input
-            v-model="title"
-            maxlength="160"
-            required
-            placeholder="请输入项目名称"
-            :readonly="!isNew"
-          />
-        </label>
-        <SourcePicker
-          v-for="(label, kind) in names"
-          :key="kind"
-          :label="label"
-          :disabled="!!busy"
-          :kind="kind"
-          v-model="files[kind]"
-          @update:model-value="problem = ''"
+      <label>
+        项目名称
+        <input
+          v-model="title"
+          maxlength="160"
+          required
+          placeholder="请输入项目名称"
+          :readonly="!isNew"
         />
-        <p>
-          共 {{ selectedFiles.length }} / 32 份 · 每份正文最多 {{ textLimit }} 字节，不含 PRD
-          内嵌图片
-        </p>
-      </template>
+      </label>
+      <SourcePicker
+        v-for="(label, kind) in names"
+        :key="kind"
+        :label="label"
+        :disabled="!!busy"
+        :kind="kind"
+        v-model="files[kind]"
+        @update:model-value="problem = ''"
+      />
+      <p>共 {{ fileCount }} / 32 份 · 每份正文最多 {{ textLimit }} 字节，不含 PRD 内嵌图片</p>
       <p class="error" v-if="problem">{{ problem }}</p>
       <button class="primary" :disabled="!!busy">
-        {{
-          busy ||
-          (!reuse && !prepared
-            ? '下一步，核对资料'
-            : strategy === 'A'
-              ? '生成测试计划'
-              : '调用模型并生成')
-        }}
+        {{ busy || (isNew ? '创建项目并生成测试计划' : '导入并生成测试计划') }}
         <ArrowRight />
       </button>
     </form>

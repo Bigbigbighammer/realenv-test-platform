@@ -1,8 +1,3 @@
-export const strategies = {
-  A: { title: '规则基线', description: '编号匹配 · 本机处理' },
-  B: { title: '双资料规划', description: '需求与接口' },
-  C: { title: '多资料规划', description: '结合已提供的补充资料' },
-}
 const errors = {
   PLANNER_OFFLINE: '规划服务未连接，请检查进程状态',
   CHECK_CRITERIA: '请核对 PRD 中的 AC 编号，确保存在且不重复',
@@ -18,7 +13,7 @@ const errors = {
   INVALID_DEPENDENCY: '模型生成了无效的步骤依赖',
   CONTEXT_LIMIT: '模型规划最多 24 条验收条件，单批资料最多 4 万字符，请精简资料',
   SENSITIVE_INPUT: '检测到疑似敏感内容，已阻止发送，请先脱敏',
-  MISSING_SOURCES: '该策略所需的资料不完整',
+  MISSING_SOURCES: '请提供产品需求和接口契约',
   INTERRUPTED: '服务重启中断了模型任务，未自动重试',
 }
 
@@ -38,14 +33,14 @@ export async function request(path, body, headers = {}) {
   return data
 }
 
-export async function createPlan(project, versionId, strategy, entryIds = []) {
+export async function createPlan(project, versionId) {
   const ack = await request(
     'projects/' + project + '/plans',
     {
       versionId,
-      strategy,
-      useKnowledge: entryIds.length > 0,
-      ...(entryIds.length ? { entryIds } : {}),
+      // The demo only uses local planning. Never send uploaded material to a model.
+      strategy: 'A',
+      useKnowledge: false,
     },
     { 'Idempotency-Key': crypto.randomUUID() },
   )
@@ -54,7 +49,7 @@ export async function createPlan(project, versionId, strategy, entryIds = []) {
     const job = await request('jobs/' + ack.jobId)
     if (job.status === 'SUCCEEDED') return job.planId
     if (job.status === 'FAILED') throw Error(errors[job.errorCode] || '规划失败，请检查资料格式')
-    await new Promise((resolve) => setTimeout(resolve, strategy === 'A' ? 500 : 1500))
+    await new Promise((resolve) => setTimeout(resolve, 500))
   }
   throw Error('任务仍在处理，稍后刷新查看最新计划，请勿重复提交')
 }
@@ -63,7 +58,7 @@ export function downloadPlan(plan) {
   const blob = new Blob([JSON.stringify(plan, null, 2)], { type: 'application/json' })
   const link = document.createElement('a')
   link.href = URL.createObjectURL(blob)
-  link.download = 'realenv-' + plan.strategy + '-' + plan.id + '.json'
+  link.download = 'realenv-' + plan.id + '.json'
   link.click()
   setTimeout(() => URL.revokeObjectURL(link.href), 1000)
 }

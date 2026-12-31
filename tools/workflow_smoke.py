@@ -35,11 +35,15 @@ def exercise(page, automatic=False):
         picker = dialog.get_by_label(label, exact=True)
         expect(picker).to_have_js_property("required", kind in {"prd", "api"})
         picker.set_input_files(ROOT / "samples" / (kind + ".md"))
-    dialog.locator(".primary").click()
-    expect(dialog.get_by_text("规划策略", exact=True)).to_be_visible()
-    dialog.locator(".primary").click()
+    with page.expect_request("**/plans") as planning:
+        button("创建项目并生成测试计划").click()
+    assert planning.value.post_data_json["strategy"] == "A"
+    assert planning.value.post_data_json["useKnowledge"] is False
+    expect(dialog).not_to_be_visible()
     expect(page.locator(".grid.row")).to_have_count(3, timeout=15000)
     expect(stage("生成测试计划")).to_have_attribute("aria-pressed", "true")
+    expect(page.locator("body")).not_to_contain_text("规划策略")
+    expect(page.locator("body")).not_to_contain_text("A 组")
     expect(page.locator(".board").get_by_role("button", name="执行第")).to_have_count(0)
     if automatic:
         button("环境配置").click()

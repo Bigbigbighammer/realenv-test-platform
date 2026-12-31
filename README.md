@@ -58,7 +58,7 @@ mvn -f control/pom.xml package
 
 兼容其他 Chat Completions 服务时，设置 `REALENV_LLM_BASE_URL`（不含 /chat/completions）、`REALENV_LLM_MODEL` 和 `REALENV_LLM_API_KEY`。服务需支持 JSON 对象输出。仅回环地址允许 HTTP 及无密钥。自定义地址不会继承 DeepSeek 专用密钥。
 
-1. 导入四类资料生成 A 组，再点击「同版重跑」分别选择 B 和 C。用同一份资料和同一模型对比。仅提供 PRD 和 API 也能使用全部策略。
+1. 演示工作台只使用本机规则，上传后直接生成测试计划。实验用的 B、C 组保留在后端接口，可通过同一资料版本提交规划请求。
 2. 展开用例核对前置条件、参数、步骤依赖、预期、原文行号和语义匹配理由。导出 JSON 包含原文片段，请按项目权限保管。
 3. 多个场景可归属同一条验收条件，覆盖率按条件去重。无明确预期的用例等待人工处理。生成的 HTTP 步骤是待审核的声明式计划，当前不会请求被测应用。业务文本断言需人工复核。
 4. 若个别验收条件的引用或步骤依赖无效，丢弃该条模型输出，只保留原需求供复核。全部引用校验失败、返回结构不符或验收条件有遗漏时，整个任务失败。
@@ -114,6 +114,6 @@ npm.cmd --prefix web run build
 - `planner/documents.py` 建立本地资料索引，`domain.py` 定义严格输出结构，`provider.py` 负责模型协议，`generation.py` 从可信原文还原路由、绑定与断言。变更提示词时同步更新 PROMPT_VERSION。
 - 开发前阅读 [AGENTS.md](AGENTS.md)。Java 控制器负责 HTTP 映射、请求解析和响应适配。项目与资料导入由 `ProjectService` 处理，任务提交和幂等校验由 `PlanningJobService` 处理，计划查询、暂缓和发布由 `PlanService` 处理。
 - `PlanningWorker` 在写入事务外调用规划服务。`PlanWriter` 只接受运行中且归属匹配的任务，在同一事务内更新任务状态并保存计划、用例、步骤、断言和覆盖关系。暂缓与发布要求提交当前草案的正整数 revision。
-- `web/src/planning.js` 负责异步规划和错误映射。策略选择、步骤与来源展示分为独立组件。
+- `web/src/planning.js` 负责异步规划和错误映射。步骤与来源展示分为独立组件。
 - Python 使用 Ruff（CI 固定 0.17.8）执行 `ruff check planner`、`ruff format --check planner`。Java 使用 google-java-format 1.25.2。前端用 `npm --prefix web run format:check`，修复用 `npm --prefix web run format`。
 - 默认测试使用离线模拟响应与规则组，不依赖云端凭据。若已配置服务，可在独立的本地开发环境用虚拟环境中的 Python 执行 `tools/llm_smoke.py --live`。它创建测试项目，移除部分资料编号并运行 B/C 两次真实模型请求。生成结果可能波动，测试只验证预设样本的关键性质。
