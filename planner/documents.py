@@ -73,9 +73,9 @@ class Index:
 
 
 def index(work: Work) -> Index:
-    units = [u for u in work.units if work.config.strategy != "B" or u.kind in {"PRD", "API"}]
-    needed = {"PRD", "API"} if work.config.strategy == "B" else {"PRD", "API", "MODEL", "CODE"}
-    if not needed <= {u.kind for u in units}:
+    required = {"PRD", "API"}
+    units = [u for u in work.units if work.config.strategy != "B" or u.kind in required]
+    if not required <= {u.kind for u in units}:
         raise PlanningError("MISSING_SOURCES")
     reqs, refs = {}, {}
     for unit in sorted(units, key=lambda u: (u.kind, u.path)):

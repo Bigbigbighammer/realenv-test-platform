@@ -154,7 +154,7 @@
           "manifest": {
             "type": "string",
             "minLength": 1,
-            "description": "JSON 数组字符串。按文件顺序提供 path、kind，kind 取 PRD、API、MODEL 或 CODE。"
+            "description": "JSON 数组字符串。按文件顺序提供 path、kind，PRD、API 各至少一份，MODEL、CODE 分别选填。"
           },
           "files": {
             "type": "array",

@@ -1,7 +1,7 @@
 export const strategies = {
   A: { title: '规则基线', description: '编号匹配 · 本机处理' },
   B: { title: '双资料规划', description: '需求与接口' },
-  C: { title: '四资料规划', description: '增加模型与代码' },
+  C: { title: '多资料规划', description: '结合已提供的补充资料' },
 }
 const errors = {
   PLANNER_OFFLINE: '规划服务未连接，请检查进程状态',

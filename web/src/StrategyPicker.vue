@@ -13,7 +13,7 @@ const strategy = defineModel({ type: String, required: true })
   </fieldset>
   <p v-if="strategy !== 'A'" role="note">
     确认生成后，将把{{
-      strategy === 'B' ? '需求与接口' : '四类资料'
+      strategy === 'B' ? '需求与接口' : '本版已提供资料'
     }}的候选片段发送至配置的模型服务，可能产生费用。请先移除隐私和凭据。
   </p>
 </template>

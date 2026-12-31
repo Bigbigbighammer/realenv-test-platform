@@ -12,8 +12,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 class ProjectService {
-  private static final Set<String> BASIC = Set.of("PRD", "API");
-  private static final Set<String> FULL = Set.of("PRD", "API", "MODEL", "CODE");
+  private static final Set<String> REQUIRED = Set.of("PRD", "API");
+  private static final Set<String> SUPPORTED = Set.of("PRD", "API", "MODEL", "CODE");
   private final Store store;
 
   ProjectService(Store store) {
@@ -100,7 +100,7 @@ class ProjectService {
     var paths = new HashSet<String>();
     for (SourceFile file : parts) {
       String path = file.path();
-      if (!FULL.contains(file.kind())
+      if (!SUPPORTED.contains(file.kind())
           || path.isBlank()
           || path.length() > 160
           || path.contains("..")
@@ -119,20 +119,24 @@ class ProjectService {
       if (text.isBlank() || text.getBytes(UTF_8).length > 60000)
         throw Fault.bad(path + " 必须为非空文本，最多 60000 字节");
     }
-    if (!seen.equals(FULL) && !seen.equals(BASIC)) throw Fault.bad("请提供 PRD + API 或完整四类资料");
+    requireSources(seen);
   }
 
-  void requireReadyVersion(String project, String version, boolean fullContext) {
+  private void requireSources(Set<String> seen) {
+    if (!seen.containsAll(REQUIRED)) throw Fault.bad("请至少提供产品需求（PRD）和接口契约（API）");
+  }
+
+  void requireReadyVersion(String project, String version) {
     store.one(
         "select id from source_version where project_id=? and id=? and status='READY'",
         project,
         version);
-    if (fullContext
-        && !store
-            .db
-            .queryForList(
-                "select distinct kind from source_unit where version_id=?", String.class, version)
-            .containsAll(FULL)) throw Fault.bad("A/C 组需要完整的四类资料");
+    requireSources(
+        new HashSet<>(
+            store.db.queryForList(
+                "select distinct kind from source_unit where version_id=?",
+                String.class,
+                version)));
   }
 
   @Transactional

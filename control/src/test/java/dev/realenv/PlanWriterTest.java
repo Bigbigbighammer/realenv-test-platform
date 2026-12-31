@@ -6,6 +6,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.transaction.annotation.Transactional;
@@ -88,11 +90,21 @@ class PlanWriterTest {
     assertThat(view.at("/matrix/0/covered").asBoolean()).isFalse();
   }
 
-  @Test
-  void rejectsMissingModelAndCodeForFullContext() {
+  @ParameterizedTest
+  @ValueSource(strings = {"A", "B", "C"})
+  void acceptsExistingPrdAndApiVersionsForAllStrategies(String strategy) {
+    var request = new PlanningJobService.Request("v", strategy, false);
+    JsonNode ack = store.mapper.valueToTree(jobs.enqueue("p", "x", request));
+    assertThat(ack.path("status").asText()).isEqualTo("QUEUED");
+    assertThat(ack.path("jobId").asText()).isNotBlank();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"PRD", "API"})
+  void rejectsMissingRequiredSourcesBeforeEnqueue(String missing) {
+    store.db.update("delete from source_unit where version_id='v' and kind=?", missing);
     var request = new PlanningJobService.Request("v", "C", false);
     assertThatThrownBy(() -> jobs.enqueue("p", "x", request)).isInstanceOf(Fault.class);
-    assertThat(jobs.enqueue("p", "x", new PlanningJobService.Request("v", "B", false))).isNotNull();
   }
 
   @Test

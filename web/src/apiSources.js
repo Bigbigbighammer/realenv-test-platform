@@ -1,3 +1,5 @@
+export const requiredSource = (kind) => kind === 'PRD' || kind === 'API'
+
 export function appendFiles(previous, incoming) {
   const files = [...previous]
   const conflicts = []

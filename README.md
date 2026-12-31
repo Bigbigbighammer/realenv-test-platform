@@ -35,7 +35,7 @@ mvn -f control/pom.xml package
 
 ### 输入格式
 
-文件按 PRD、API、MODEL、CODE 分类。工作台新建项目一次选择四类资料。B 组仅读取前两类，后端仍兼容旧版双资料。详见[四步流程](docs/local-lab.md)。支持 UTF-8 Markdown，最多 32 个文件。工作台可导入单份最大 32 MB 的[含图片 PRD](docs/local-lab.md)，浏览器移除内嵌 Base64 图片数据，保留图片说明。每份上传正文最多 60,000 字节。各文件以相同的 AC 编号标题关联。每个编号在 PRD 中只出现一次。标题有操作字段但无编号时生成版本内的 AUTO 编号。缺少角色、操作、明确预期或接口时需人工复核。参考代码仅作文本资料。
+文件按 PRD、API、MODEL、CODE 分类。新建项目和导入新版时必须提供 PRD 和 API。MODEL 和 CODE 均可独立选填。详见[四步流程](docs/local-lab.md)。支持 UTF-8 Markdown，最多 32 个文件。工作台可导入单份最大 32 MB 的[含图片 PRD](docs/local-lab.md)，浏览器移除内嵌 Base64 图片数据，保留图片说明。每份上传正文最多 60,000 字节。各文件以相同的 AC 编号标题关联。每个编号在 PRD 中只出现一次。标题有操作字段但无编号时生成版本内的 AUTO 编号。缺少角色、操作、明确预期或接口时需人工复核。参考代码仅作文本资料。
 
 ```md
 ## AC-07 上传后预览
@@ -50,15 +50,15 @@ mvn -f control/pom.xml package
 
 | 策略 | 规划输入 | 用途 |
 | --- | --- | --- |
-| A | 四类资料，本机按编号匹配 | 无需密钥的规则基线 |
+| A | 已提供的资料，本机按编号匹配 | 无需密钥的规则基线 |
 | B | PRD、API | 同一模型仅查看需求和契约 |
-| C | PRD、API、MODEL、CODE | 补充状态、字段限制和参考代码线索 |
+| C | PRD、API，可选 MODEL 和 CODE | 补充状态、字段限制和参考代码线索 |
 
 默认模型为 `deepseek-flash`，服务端从环境变量 `DEEPSEEK_API_KEY` 读取凭据。可参考 [DeepSeek 接口示例](https://api-docs.deepseek.com/) 和 [JSON 输出说明](https://api-docs.deepseek.com/guides/json_mode)。启动前配置环境变量，变更后重启。程序不自动加载 .env 文件。
 
 兼容其他 Chat Completions 服务时，设置 `REALENV_LLM_BASE_URL`（不含 /chat/completions）、`REALENV_LLM_MODEL` 和 `REALENV_LLM_API_KEY`。服务需支持 JSON 对象输出。仅回环地址允许 HTTP 及无密钥。自定义地址不会继承 DeepSeek 专用密钥。
 
-1. 导入四类资料生成 A 组，再点击「同版重跑」分别选择 B 和 C。用同一份资料和同一模型对比。只上传两类资料的版本仅支持 B。
+1. 导入四类资料生成 A 组，再点击「同版重跑」分别选择 B 和 C。用同一份资料和同一模型对比。仅提供 PRD 和 API 也能使用全部策略。
 2. 展开用例核对前置条件、参数、步骤依赖、预期、原文行号和语义匹配理由。导出 JSON 包含原文片段，请按项目权限保管。
 3. 多个场景可归属同一条验收条件，覆盖率按条件去重。无明确预期的用例等待人工处理。生成的 HTTP 步骤是待审核的声明式计划，当前不会请求被测应用。业务文本断言需人工复核。
 4. 若个别验收条件的引用或步骤依赖无效，丢弃该条模型输出，只保留原需求供复核。全部引用校验失败、返回结构不符或验收条件有遗漏时，整个任务失败。

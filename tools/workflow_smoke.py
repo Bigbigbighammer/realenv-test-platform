@@ -32,9 +32,9 @@ def exercise(page, automatic=False):
         ("数据模型", "model"),
         ("参考代码", "code"),
     ]:
-        dialog.get_by_label(label, exact=True).set_input_files(
-            ROOT / "samples" / (kind + ".md")
-        )
+        picker = dialog.get_by_label(label, exact=True)
+        expect(picker).to_have_js_property("required", kind in {"prd", "api"})
+        picker.set_input_files(ROOT / "samples" / (kind + ".md"))
     dialog.locator(".primary").click()
     expect(dialog.get_by_text("规划策略", exact=True)).to_be_visible()
     dialog.locator(".primary").click()

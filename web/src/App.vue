@@ -2,7 +2,7 @@
 import SourcePicker from './SourcePicker.vue'
 import ApiSources from './ApiSources.vue'
 import { automaticChecks } from './verification.js'
-import { prepareSource, textLimit } from './apiSources.js'
+import { prepareSource, textLimit, requiredSource } from './apiSources.js'
 import { channels } from './evidence.js'
 import StageBoard from './StageBoard.vue'
 import EnvironmentSettings from './EnvironmentSettings.vue'
@@ -303,7 +303,10 @@ async function uploadSources() {
   const data = new FormData(),
     manifest = []
   for (const [kind, label] of Object.entries(names)) {
-    if (!files.value[kind]?.length) throw Error('请添加' + label)
+    if (!files.value[kind]?.length) {
+      if (requiredSource(kind)) throw Error('请添加' + label)
+      continue
+    }
     for (const file of files.value[kind]) {
       const source = await prepareSource(file, kind)
       omittedImages.value += source.images
@@ -492,11 +495,11 @@ function resolveIssue(c, expected) {
       />
       <WorkflowSteps v-if="!settings" :states="stages" :selected="stage" @select="stage = $event" />
       <section v-if="!settings && !plan && !busy" class="empty">
-        <h1>{{ ['从四类资料解析需求', '生成测试计划', '执行测试', '测试报告'][stage] }}</h1>
+        <h1>{{ ['解析需求', '生成测试计划', '执行测试', '测试报告'][stage] }}</h1>
         <p>
           {{
             [
-              '选择产品需求、接口契约、数据模型和参考代码，提取验收条件。',
+              '上传产品需求和接口契约即可解析需求，可选传数据模型和参考代码。',
               '请先导入项目资料，解析需求后即可生成计划。',
               '生成计划后，可在本机隔离环境按阶段执行。',
               '完成隔离测试后，可查看用例结论和原始采样。',
@@ -838,7 +841,9 @@ function resolveIssue(c, expected) {
         复用「{{ current.name }}」总计划 v{{ number }} 的原始资料。新草案不会覆盖现有计划。
       </p>
       <template v-else-if="!prepared">
-        <p>四类资料均为必选，每类可选多个 UTF-8 Markdown 文件。</p>
+        <p>
+          产品需求和接口契约必填。数据模型和参考代码可分别选填。每类支持多份 UTF-8 Markdown 文件。
+        </p>
         <label>
           项目名称
           <input

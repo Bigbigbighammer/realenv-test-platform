@@ -53,7 +53,7 @@ order by created_at desc,id
     var replay = keys.replay(submission);
     if (replay != null) return replay;
     if (request.useKnowledge()) knowledge.approved(project, request.entryIds());
-    projects.requireReadyVersion(project, request.versionId(), !"B".equals(request.strategy()));
+    projects.requireReadyVersion(project, request.versionId());
     String id = store.id();
     var ack = Map.of("jobId", id, "status", "QUEUED");
     store.db.update(

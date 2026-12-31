@@ -1,6 +1,6 @@
 <script setup>
 import { ref } from 'vue'
-import { appendFiles, fileProblem, fileSize, prdLimitMB } from './apiSources.js'
+import { requiredSource, appendFiles, fileProblem, fileSize, prdLimitMB } from './apiSources.js'
 defineProps({ label: String, kind: String, disabled: Boolean })
 const files = defineModel({ default: () => [] })
 const notice = ref('')
@@ -24,13 +24,13 @@ function remove(index) {
     <label class="upload">
       <span>
         {{ label }}
-        <small>{{ kind }}</small>
+        <small>{{ kind }} · {{ requiredSource(kind) ? '必填' : '选填' }}</small>
       </span>
       <input
         type="file"
         :disabled="disabled"
         multiple
-        :required="!files.length"
+        :required="requiredSource(kind) && !files.length"
         :aria-label="label"
         @change="add"
       />
@@ -57,6 +57,11 @@ function remove(index) {
   </section>
 </template>
 <style scoped>
+.upload span small {
+  display: block;
+  margin-top: 3px;
+  font-size: 12px;
+}
 input[type='file'] {
   font-size: 0;
   min-width: 0;

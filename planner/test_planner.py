@@ -1,7 +1,10 @@
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
+from documents import index
+from domain import PlanningError, Work
 from main import app
 
 client = TestClient(app)
@@ -51,3 +54,24 @@ def test_duplicates_and_unsupported(monkeypatch):
     data = payload()
     data["config"]["strategy"] = "unsupported"
     assert client.post(path, json=data, headers=headers).status_code == 422
+
+
+@pytest.mark.parametrize("strategy", ["A", "B", "C"])
+@pytest.mark.parametrize("extras", [set(), {"CODE"}, {"MODEL"}, {"MODEL", "CODE"}])
+def test_optional_sources(strategy, extras):
+    data = payload()
+    data["config"]["strategy"] = strategy
+    data["units"] = [unit for unit in data["units"] if unit["kind"] in {"PRD", "API"} | extras]
+    doc = index(Work.model_validate(data))
+    assert set(doc.requirements) == {"AC-07", "AC-08", "AC-09"}
+    assert {ref.unit.kind for ref in doc.evidence.values()} == (
+        {"API"} if strategy == "B" else {"API"} | extras
+    )
+
+
+@pytest.mark.parametrize("missing", ["PRD", "API"])
+def test_required_source_cannot_be_replaced_by_optional_sources(missing):
+    data = payload()
+    data["units"] = [unit for unit in data["units"] if unit["kind"] != missing]
+    with pytest.raises(PlanningError, match="MISSING_SOURCES"):
+        index(Work.model_validate(data))
