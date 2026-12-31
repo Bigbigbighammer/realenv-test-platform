@@ -1,7 +1,7 @@
 <script setup>
 import { ref } from 'vue'
-import { appendFiles, fileProblem } from './apiSources.js'
-defineProps({ label: String, kind: String })
+import { appendFiles, fileProblem, fileSize, prdLimitMB } from './apiSources.js'
+defineProps({ label: String, kind: String, disabled: Boolean })
 const files = defineModel({ default: () => [] })
 const notice = ref('')
 function add(event) {
@@ -26,15 +26,32 @@ function remove(index) {
         {{ label }}
         <small>{{ kind }}</small>
       </span>
-      <input type="file" multiple :required="!files.length" :aria-label="label" @change="add" />
+      <input
+        type="file"
+        :disabled="disabled"
+        multiple
+        :required="!files.length"
+        :aria-label="label"
+        @change="add"
+      />
     </label>
+    <small v-if="kind === 'PRD'">
+      Markdown 每份最多 {{ prdLimitMB }} MB。仅上传正文和图片说明，内嵌图片在本机移除。
+    </small>
     <small v-if="kind === 'API'">可分次追加接口文档 · 已选 {{ files.length }} 份</small>
     <div v-for="(file, i) in files" :key="file.name" class="file">
       <span>{{ file.name }}</span>
       <small :class="{ orange: fileProblem(file, kind) }">
-        {{ fileProblem(file, kind) || Math.ceil(file.size / 1024) + ' KB' }}
+        {{ fileProblem(file, kind) || fileSize(file.size) }}
       </small>
-      <button type="button" :aria-label="'移除 ' + file.name" @click="remove(i)">移除</button>
+      <button
+        type="button"
+        :disabled="disabled"
+        :aria-label="'移除 ' + file.name"
+        @click="remove(i)"
+      >
+        移除
+      </button>
     </div>
     <p v-if="notice" role="alert">{{ notice }}</p>
   </section>

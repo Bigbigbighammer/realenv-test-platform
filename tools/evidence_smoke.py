@@ -35,6 +35,9 @@ def exercise(page):
             "页面应显示缩略图\n后端日志应记录上传成功\n数据库应保存文件编号\n## AC-08",
         )
     )
+    # A large data URL should never reach multipart storage or the planner.
+    image = "![预览示意图](data:image/png;base64," + "A" * (16 * 1024 * 1024) + ")"
+    prd = prd.replace("## AC-08", image + "\n## AC-08")
     dialog.get_by_label("产品需求", exact=True).set_input_files(
         {"name": "prd.md", "mimeType": "text/markdown", "buffer": prd.encode()}
     )
@@ -57,7 +60,13 @@ def exercise(page):
     button("移除 02-preview.md").click()
     expect(dialog).to_contain_text("已选 1 份")
     add("02-preview.md", "## AC-07\n" + route + rest)
-    dialog.locator(".primary").click()
+    expect(dialog).to_contain_text("16.0 MB")
+    with page.expect_request("**/sources") as upload:
+        dialog.locator(".primary").click()
+    expect(dialog).to_contain_text("移除 1 处内嵌图片数据")
+    length = int(upload.value.header_value("content-length") or 0)
+    print("Multipart bytes", length)
+    assert 0 < length < 60000
     expect(dialog.get_by_text("规划策略", exact=True)).to_be_visible()
     dialog.locator(".primary").click()
     expect(page.locator(".grid.row")).to_have_count(3, timeout=15000)
@@ -103,6 +112,15 @@ def exercise(page):
     with page.expect_download() as plan:
         button("导出计划").click()
     data = json.loads(plan.value.path().read_text(encoding="utf-8"))
+    lines = [
+        line
+        for case in data["cases"]
+        for ref in case["refs"]
+        if ref["kind"] == "PRD"
+        for line in ref["lines"]
+    ]
+    assert "![预览示意图](about:blank)" in lines
+    assert not any("data:image" in line for line in lines)
     checks = data["supplementalChecks"]
     assert list(checks) == [row["caseId"]]
     assert checks[row["caseId"]]["log"] == "后端日志应记录上传成功"

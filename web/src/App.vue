@@ -2,7 +2,7 @@
 import SourcePicker from './SourcePicker.vue'
 import ApiSources from './ApiSources.vue'
 import { automaticChecks } from './verification.js'
-import { fileProblem } from './apiSources.js'
+import { prepareSource, textLimit } from './apiSources.js'
 import { channels } from './evidence.js'
 import StageBoard from './StageBoard.vue'
 import EnvironmentSettings from './EnvironmentSettings.vue'
@@ -119,6 +119,7 @@ function restoreDraft(id) {
 }
 const rules = computed(() => automaticChecks(plan.value?.cases || []))
 const apiFiles = ref([])
+const omittedImages = ref(0)
 function exportPlan() {
   const { cases, limits } = catalog.value
   const ids = cases.filter((c) => c.performance).map((c) => c.id)
@@ -298,15 +299,16 @@ async function uploadSources() {
   const name = title.value.trim()
   if (!name) throw Error('请填写项目名称')
   if (selectedFiles.value.length > 32) throw Error('四类资料合计最多 32 份，请先移除多余文件')
+  omittedImages.value = 0
   const data = new FormData(),
     manifest = []
   for (const [kind, label] of Object.entries(names)) {
     if (!files.value[kind]?.length) throw Error('请添加' + label)
     for (const file of files.value[kind]) {
-      const invalid = fileProblem(file, kind)
-      if (invalid) throw Error(file.name + ' · ' + invalid)
+      const source = await prepareSource(file, kind)
+      omittedImages.value += source.images
       manifest.push({ kind, path: kind + '/' + file.name })
-      data.append('files', file)
+      data.append('files', source.file)
     }
   }
   data.append('manifest', JSON.stringify(manifest))
@@ -811,6 +813,9 @@ function resolveIssue(c, expected) {
       <StrategyPicker v-if="reuse || prepared" v-model="strategy" />
       <section v-if="prepared">
         <strong>{{ strategy }} 组 · 已识别 {{ selectedFiles.length }} 个文件</strong>
+        <p v-if="omittedImages">
+          已在本机移除 {{ omittedImages }} 处内嵌图片数据，保留图片说明。图片内容不参与需求解析。
+        </p>
         <p>资料版本 {{ prepared }}</p>
         <ul>
           <li v-for="name in selectedFiles" :key="name">{{ name }}</li>
@@ -848,10 +853,14 @@ function resolveIssue(c, expected) {
           v-for="(label, kind) in names"
           :key="kind"
           :label="label"
+          :disabled="!!busy"
           :kind="kind"
           v-model="files[kind]"
         />
-        <p>共 {{ selectedFiles.length }} / 32 份 · 每份最多 60000 字节</p>
+        <p>
+          共 {{ selectedFiles.length }} / 32 份 · 每份正文最多 {{ textLimit }} 字节，不含 PRD
+          内嵌图片
+        </p>
       </template>
       <p class="error" v-if="problem">{{ problem }}</p>
       <button class="primary" :disabled="!!busy">
