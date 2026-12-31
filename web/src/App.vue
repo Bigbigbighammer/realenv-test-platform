@@ -1,13 +1,12 @@
 <script setup>
 import SourcePicker from './SourcePicker.vue'
 import ApiSources from './ApiSources.vue'
-import CheckEditor from './CheckEditor.vue'
+import { automaticChecks } from './verification.js'
 import { fileProblem } from './apiSources.js'
-import { planKey, readRules, writeRules } from './evidence.js'
+import { channels } from './evidence.js'
 import StageBoard from './StageBoard.vue'
 import EnvironmentSettings from './EnvironmentSettings.vue'
 import { functionalGroups } from './localStages.js'
-import PhasePlan from './PhasePlan.vue'
 import { defaultStages, stageConfig, targetLabel } from './phases.js'
 import WorkflowSteps from './WorkflowSteps.vue'
 import RequirementsView from './RequirementsView.vue'
@@ -118,16 +117,8 @@ function restoreDraft(id) {
     problem.value = '无法读取本机负载草稿，已恢复默认阶段。'
   }
 }
-const rules = ref({})
+const rules = computed(() => automaticChecks(plan.value?.cases || []))
 const apiFiles = ref([])
-function saveChecks(next, done) {
-  run('保存核验条件', async () => {
-    writeRules(planKey(plan.value.id), next)
-    rules.value = next
-    await nextTick()
-    done()
-  })
-}
 function exportPlan() {
   const { cases, limits } = catalog.value
   const ids = cases.filter((c) => c.performance).map((c) => c.id)
@@ -228,10 +219,8 @@ async function loadPlan(id) {
   stage.value = data ? 1 : 0
   plan.value = data
   apiFiles.value = []
-  rules.value = {}
   if (data) {
     restoreGroups()
-    rules.value = readRules(planKey(data.id))
     try {
       const names = JSON.parse(localStorage.getItem('realenv.apiFiles.' + data.versionId) || '[]')
       if (Array.isArray(names)) apiFiles.value = names.filter((name) => typeof name === 'string')
@@ -579,13 +568,6 @@ function resolveIssue(c, expected) {
             </div>
           </div>
           <ApiSources :plan="plan" :files="apiFiles" @inspect="inspect" />
-          <CheckEditor
-            :key="plan.id"
-            :plan="plan"
-            :rules="rules"
-            :disabled="plan.status === 'ARCHIVED' || execution.status === 'RUNNING'"
-            @save="saveChecks"
-          />
           <StageBoard
             v-if="groups.length"
             planning
@@ -593,17 +575,14 @@ function resolveIssue(c, expected) {
             @update:model-value="regroup"
             :plan="plan"
             :catalog="catalog"
-            :levels="loadStages"
+            :rules="rules"
+            v-model:levels="loadStages"
             :execution="execution"
             @inspect="inspect"
           />
-          <PhasePlan
-            v-if="catalog"
-            :plan="plan"
-            :catalog="catalog"
-            v-model:stages="loadStages"
-            @inspect="inspect"
-          />
+          <p v-if="catalog && !groups.length">
+            暂无可执行阶段，请查看下方用例的覆盖状态与待确认项。
+          </p>
           <details v-if="plan.status === 'DRAFT'" class="review-summary">
             <summary>
               发布前核对 · {{ differences.length }} 项变更 · {{ omitted.length }} 条未覆盖
@@ -694,6 +673,10 @@ function resolveIssue(c, expected) {
                 <div>
                   <small>预期</small>
                   {{ c.expected || '待补充' }}
+                </div>
+                <div v-for="(text, key) in rules[c.id]" :key="key">
+                  <small>{{ channels[key] }} · 自动识别 · 采集未接入</small>
+                  {{ text }}
                 </div>
                 <div>
                   <small>执行顺序</small>

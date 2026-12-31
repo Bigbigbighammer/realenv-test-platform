@@ -1,18 +1,20 @@
 <script setup>
+import StageEditor from './StageEditor.vue'
+import { verificationTarget } from './verification.js'
 import { channels } from './evidence.js'
 import { computed, ref } from 'vue'
 import { stageList, stageSpec } from './localStages.js'
-import { modes, requestCount } from './phases.js'
+import { casesFor, modes, requestCount } from './phases.js'
 import ScriptMap from './ScriptMap.vue'
 const props = defineProps({
   plan: Object,
   catalog: Object,
-  levels: Array,
   execution: Object,
   environment: Object,
   planning: Boolean,
   rules: Object,
 })
+const levels = defineModel('levels', { required: true })
 const groups = defineModel({ required: true })
 const emit = defineEmits(['start', 'report', 'inspect'])
 const preview = ref(-1)
@@ -25,7 +27,7 @@ const rows = computed(() =>
       return {
         ...row,
         spec: {
-          ...stageSpec(props.plan, props.catalog, groups.value, props.levels, index),
+          ...stageSpec(props.plan, props.catalog, groups.value, levels.value, index),
           envId: props.environment?.id,
         },
       }
@@ -34,6 +36,10 @@ const rows = computed(() =>
     }
   }),
 )
+const allFunctional = computed(() => ({
+  mode: 'VERIFY',
+  routes: [...new Set(casesFor(props.catalog, 'VERIFY').flatMap((c) => c.steps))],
+}))
 const next = computed(() => rows.value.find((r) => r.run?.status !== 'COMPLETED'))
 const locked = computed(() => props.execution.busy || props.execution.status === 'RUNNING')
 function move(id, index) {
@@ -53,7 +59,9 @@ function move(id, index) {
         {{ rows.length }}
       </strong>
     </div>
-    <p v-if="planning">每组独立生成阶段报告。待确认项不参与测试。</p>
+    <p v-if="planning">
+      每个阶段单独出报告。平台根据验收要求自动选择核验方式，待确认项不参与测试。
+    </p>
     <details v-if="planning && groups.flat().length > 1">
       <summary>调整功能用例分组</summary>
       <label v-for="id in groups.flat()" :key="id" class="line">
@@ -90,18 +98,25 @@ function move(id, index) {
                   ) + ' 个请求'
             }}
           </small>
-          <small v-if="!planning && r.ids.some((id) => rules[id])" class="orange">
-            补充核验未接入 ·
-            {{
-              Object.entries(channels)
-                .filter(([key]) => r.ids.some((id) => rules[id]?.[key]))
-                .map(([, name]) => name)
-                .join('、')
-            }}。缺少证据时无法判定通过。
+          <small v-if="r.mode === 'LOAD'">统计响应时间、吞吐量与错误率，仅采样单步只读请求。</small>
+          <template v-else v-for="id in r.ids" :key="id">
+            <small v-if="planning">
+              {{ r.ids.length > 1 ? cases.get(id).code + ' · ' : ''
+              }}{{ verificationTarget(cases.get(id)) }}
+            </small>
+            <small v-for="(expected, key) in rules[id]" :key="key">
+              {{ r.ids.length > 1 ? cases.get(id).code + ' · ' : '' }}
+              {{ channels[key] }} · {{ expected }}
+            </small>
+          </template>
+          <small class="unavailable" v-if="r.mode === 'VERIFY' && r.ids.some((id) => rules[id])">
+            补充证据采集未接入，缺少证据时无法判定通过。
           </small>
           <small v-if="r.error" class="error">{{ r.error }}</small>
         </div>
-        <button v-if="r.spec" @click="preview = preview === r.index ? -1 : r.index">脚本</button>
+        <button v-if="r.spec" @click="preview = preview === r.index ? -1 : r.index">
+          {{ preview === r.index ? '收起脚本' : planning ? '查看 JMeter 脚本' : '脚本' }}
+        </button>
         <span v-if="!planning && r.run?.status === 'RUNNING'">
           执行中 · {{ r.run.usedCount }} 次
         </span>
@@ -118,6 +133,12 @@ function move(id, index) {
           </button>
         </template>
       </div>
+      <details v-if="planning && r.mode === 'LOAD'" class="load-plan">
+        <summary>
+          调整性能参数 · {{ levels.length }} 段负载 · {{ requestCount(levels) }} 次请求
+        </summary>
+        <StageEditor v-model="levels" :limits="catalog.limits" />
+      </details>
       <ScriptMap
         v-if="preview === r.index && r.spec"
         :plan="plan"
@@ -125,9 +146,27 @@ function move(id, index) {
         @inspect="emit('inspect', $event)"
       />
     </template>
+    <details v-if="planning && groups.length > 1" class="combined">
+      <summary>预览全部功能用例的合并脚本</summary>
+      <ScriptMap :plan="plan" :config="allFunctional" @inspect="emit('inspect', $event)" />
+    </details>
   </section>
 </template>
 <style scoped>
+.unavailable {
+  color: #a45013;
+}
+.load-plan {
+  margin: 6px 0 6px 37px;
+}
+.load-plan summary {
+  color: var(--teal);
+}
+.combined {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+  margin-top: 12px;
+}
 .board {
   background: white;
   border: 1px solid var(--border);

@@ -170,7 +170,7 @@ let follow = ''
 function startLocal(spec) {
   open.value = false
   perform(async () => {
-    const snapshot = props.rules
+    const snapshot = spec.mode === 'LOAD' ? {} : props.rules
     const result = await request(
       'local-stages',
       { planId: props.plan.id, ...spec },
@@ -321,7 +321,7 @@ function recordChecks(id, snapshot) {
   }
 }
 async function start() {
-  const snapshot = props.rules
+  const snapshot = approval.value.snapshot.mode === 'LOAD' ? {} : props.rules
   reportId.value = ''
   run.value = await request(
     'runs',

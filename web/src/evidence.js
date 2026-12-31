@@ -7,11 +7,10 @@ export const evidenceLabels = {
   UNAVAILABLE: '未接入',
   SKIPPED: '不适用',
 }
-export const planKey = (id) => 'realenv.checks.plan.' + id
 export const runKey = (id) => 'realenv.checks.run.' + id
-export function readRules(key, fallback = {}) {
+function readRules(key) {
   const raw = localStorage.getItem(key)
-  if (raw === null) return fallback
+  if (raw === null) return null
   const value = JSON.parse(raw)
   if (
     !value ||
@@ -117,7 +116,7 @@ export function assessReport(plan, report, rules) {
 export const originalOnly = '当前浏览器缺少本批次的核验快照，仅展示原始断言和已有观测。'
 export function runRules(id) {
   try {
-    return readRules(runKey(id), null)
+    return readRules(runKey(id))
   } catch {
     return null
   }

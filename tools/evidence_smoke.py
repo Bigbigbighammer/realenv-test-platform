@@ -21,13 +21,23 @@ def exercise(page):
     dialog = page.get_by_role("dialog")
     dialog.locator("input[maxlength='160']").fill("多文档核验 " + uuid.uuid4().hex[:10])
     for label, kind in [
-        ("产品需求", "prd"),
         ("数据模型", "model"),
         ("参考代码", "code"),
     ]:
         dialog.get_by_label(label, exact=True).set_input_files(
             ROOT / "samples" / (kind + ".md")
         )
+    prd = (
+        (ROOT / "samples/prd.md")
+        .read_text(encoding="utf-8")
+        .replace(
+            "## AC-08",
+            "页面应显示缩略图\n后端日志应记录上传成功\n数据库应保存文件编号\n## AC-08",
+        )
+    )
+    dialog.get_by_label("产品需求", exact=True).set_input_files(
+        {"name": "prd.md", "mimeType": "text/markdown", "buffer": prd.encode()}
+    )
     picker = dialog.get_by_label("接口契约", exact=True)
     first, route, rest = (
         (ROOT / "samples/api.md")
@@ -58,15 +68,16 @@ def exercise(page):
         expect(sources).to_contain_text("跨文档")
         sources.locator("details summary").first.click()
         expect(sources.get_by_text("POST /files", exact=True).first).to_be_visible()
-    for channel in ["前端显示", "后端日志", "数据库状态"]:
-        page.get_by_role("checkbox", name=channel).check()
-        expect(button("保存核验条件")).to_be_disabled()
-        page.get_by_label(channel + "预期").fill(channel + "样例预期")
-    button("保存核验条件").click()
-    expect(page.get_by_text("已保存，用于后续批次。")).to_be_visible()
+    expect(button("保存核验条件")).to_have_count(0)
+    board = page.locator(".board")
+    expect(board).to_contain_text("页面应显示缩略图")
+    expect(board).to_contain_text("数据库应保存文件编号")
+    expect(board.locator(".row").nth(1)).to_contain_text("返回 403")
+    expect(board.locator(".row").last).to_contain_text("吞吐量")
+    expect(board.locator(".row").last).not_to_contain_text("未接入")
+    board.screenshot(path=ROOT / ".local/auto-plan.png")
     page.reload()
-    expect(page.locator(".board")).to_contain_text("阶段安排")
-    expect(page.get_by_label("后端日志预期")).to_have_value("后端日志样例预期")
+    expect(board).to_contain_text("后端日志应记录上传成功")
     stage("执行测试").click()
     button("执行第 1 阶段").click()
     expect(page.locator(".activity")).to_be_visible(timeout=10000)
@@ -87,15 +98,18 @@ def exercise(page):
     }
     button("最终报告").click()
     expect(button("导出草稿 JSON")).to_be_visible()
-    expect(panel).to_contain_text("后端日志样例预期")
+    expect(panel).to_contain_text("后端日志应记录上传成功")
     stage("生成测试计划").click()
-    page.get_by_label("后端日志预期").fill("新批次预期")
-    button("保存核验条件").click()
-    expect(page.get_by_text("已保存，用于后续批次。")).to_be_visible()
+    with page.expect_download() as plan:
+        button("导出计划").click()
+    data = json.loads(plan.value.path().read_text(encoding="utf-8"))
+    checks = data["supplementalChecks"]
+    assert list(checks) == [row["caseId"]]
+    assert checks[row["caseId"]]["log"] == "后端日志应记录上传成功"
     page.reload()
-    expect(page.get_by_label("后端日志预期")).to_have_value("新批次预期")
+    expect(board).to_contain_text("后端日志应记录上传成功")
     stage("测试报告").click()
-    expect(panel).to_contain_text("后端日志样例预期")
+    expect(panel).to_contain_text("后端日志应记录上传成功")
     page.set_viewport_size({"width": 390, "height": 844})
     for label in ["测试报告", "解析需求", "生成测试计划", "执行测试"]:
         stage(label).click()

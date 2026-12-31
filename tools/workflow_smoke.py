@@ -156,12 +156,10 @@ def exercise(page, automatic=False):
     button("查看计划用例 AC-07").click()
     expect(stage("生成测试计划")).to_have_attribute("aria-pressed", "true")
     expect(page.locator("article .detail")).to_contain_text("5 秒")
-    page.locator(".phase-cards button").filter(has_text="性能测试").click()
-    page.locator(".phase-plan summary").first.click()
+    page.locator(".load-plan summary").first.click()
     button("＋ 添加阶段").click()
     page.reload()
-    page.locator(".phase-cards button").filter(has_text="性能测试").click()
-    expect(page.locator(".phase-plan summary").first).to_contain_text("3 阶段")
+    expect(page.locator(".load-plan summary").first).to_contain_text("3 段负载")
     with page.expect_download() as plan:
         button("导出计划").click()
     phases = json.loads(plan.value.path().read_text(encoding="utf-8"))["phases"]
