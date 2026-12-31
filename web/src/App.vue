@@ -6,7 +6,7 @@ import { prepareSource, textLimit, requiredSource } from './apiSources.js'
 import { channels } from './evidence.js'
 import StageBoard from './StageBoard.vue'
 import EnvironmentSettings from './EnvironmentSettings.vue'
-import { functionalGroups } from './localStages.js'
+import { functionalGroups, executionReadiness, readinessLabels } from './localStages.js'
 import { defaultStages, stageConfig, targetLabel } from './phases.js'
 import WorkflowSteps from './WorkflowSteps.vue'
 import RequirementsView from './RequirementsView.vue'
@@ -179,6 +179,14 @@ const current = computed(() => projects.value.find((p) => p.id === project.value
 const number = computed(() => versions.value.find((v) => v.id === plan.value?.id)?.version)
 const covered = computed(() => plan.value?.matrix.filter((m) => m.covered).length || 0)
 const pending = computed(() => plan.value?.issues.filter((i) => i.status === 'PENDING').length || 0)
+const readiness = computed(() =>
+  plan.value && catalog.value ? executionReadiness(plan.value.cases, catalog.value) : null,
+)
+function showCases(key) {
+  stage.value = 1
+  filterCases(key)
+  nextTick(() => document.getElementById('case-list')?.scrollIntoView({ block: 'start' }))
+}
 const visible = computed(
   () =>
     plan.value?.cases.filter(
@@ -187,6 +195,7 @@ const visible = computed(
         (!moduleFilter.value || moduleFilter.value === moduleOf(c)) &&
         (filter.value === 'ALL' ||
           filter.value === c.status ||
+          readiness.value?.byId.get(c.id) === filter.value ||
           (filter.value === 'MISSING' && omitted.value.includes(c.criterionCode || c.code))) &&
         (c.code + c.title + (c.criterionTitle || '') + c.action + c.role)
           .toLowerCase()
@@ -579,9 +588,6 @@ function resolveIssue(c, expected) {
             :execution="execution"
             @inspect="inspect"
           />
-          <p v-if="catalog && !groups.length">
-            当前没有匹配本机执行目录的完整用例。可在下方查看测试步骤、验收条件和待确认项。
-          </p>
           <details v-if="plan.status === 'DRAFT'" class="review-summary">
             <summary>
               发布前核对 · {{ differences.length }} 项变更 · {{ omitted.length }} 条未覆盖
@@ -599,6 +605,20 @@ function resolveIssue(c, expected) {
               {{ previous ? '与生效版对比' : '首次发布' }}　{{ differences.join('、') || '无变化' }}
             </p>
           </details>
+          <section v-if="readiness" id="case-list" class="readiness" aria-label="用例执行方式">
+            <button
+              v-for="(label, key) in readinessLabels"
+              :key="key"
+              :disabled="!readiness.counts[key]"
+              :aria-pressed="filter === key"
+              @click="showCases(filter === key ? 'ALL' : key)"
+            >
+              {{ label }} · {{ readiness.counts[key] }}
+            </button>
+            <p v-if="readiness.counts.adapter">
+              已生成接口步骤，当前本机执行器仅支持隔离文件服务。待适配用例不会发送请求。
+            </p>
+          </section>
           <div class="line toolbar">
             <h2>
               测试用例
@@ -620,6 +640,9 @@ function resolveIssue(c, expected) {
                 <option value="PENDING">待确认</option>
                 <option value="MISSING">遗漏</option>
                 <option value="DEFERRED">已暂缓</option>
+                <option v-for="(label, key) in readinessLabels" :key="key" :value="key">
+                  {{ label }}
+                </option>
               </select>
               <select aria-label="按模块筛选" v-model="moduleFilter">
                 <option value="">全部模块</option>
@@ -771,9 +794,14 @@ function resolveIssue(c, expected) {
             @report="executionPanel.showStage($event)"
             @inspect="inspect"
           />
-          <p v-if="!groups.length && stage === 2">
-            暂无可执行的完整本机用例，请核对计划和接口目录。
-          </p>
+          <section v-if="!groups.length && stage === 2 && readiness" class="readiness">
+            <p>本机暂无可执行阶段。当前执行器仅支持隔离文件服务。</p>
+            <template v-for="(label, key) in readinessLabels" :key="key">
+              <button v-if="readiness.counts[key]" @click="showCases(key)">
+                查看{{ label }} · {{ readiness.counts[key] }}
+              </button>
+            </template>
+          </section>
         </template>
       </template>
       <SimulationPanel
@@ -884,5 +912,22 @@ function resolveIssue(c, expected) {
   justify-content: flex-start;
   font-size: 13px;
   grid-column: 1/-1;
+}
+.readiness {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-block: 16px;
+  scroll-margin-top: 80px;
+}
+.readiness button[aria-pressed='true'] {
+  color: white;
+  background: #087969;
+}
+.readiness p {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 13px;
+  color: #52677a;
 }
 </style>

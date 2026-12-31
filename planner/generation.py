@@ -1,8 +1,10 @@
 """Turn untrusted model selections into traceable, declarative test cases."""
 
 import json
+import logging
 import re
 from dataclasses import dataclass, replace
+from time import monotonic
 
 import httpx
 from pydantic import ValidationError
@@ -308,7 +310,7 @@ def materialize(doc: Index, batch: Batch, decision: Decision) -> list[dict]:
         base["reviewSteps"] = decision.reviewSteps
     if "checks" in decision.model_fields_set:
         base["checks"] = decision.checks
-    issue = base["issue"] or decision.uncertainty
+    issue = decision.uncertainty or base["issue"]
     if issue or not decision.scenarios:
         return [{**base, "issue": issue or "缺少可验证场景", "steps": []}]
     cases = []
@@ -351,7 +353,37 @@ REVIEW_REASONS = {
 }
 
 
+def request_decisions(batch: Batch, provider: Provider, client: httpx.Client) -> dict:
+    proposal = provider.complete(batch.payload, client)
+    decisions = {
+        d["criterion"]: d for d in proposal.decisions if isinstance(d.get("criterion"), str)
+    }
+    if len(decisions) != len(proposal.decisions) or decisions.keys() != batch.allowed.keys():
+        raise PlanningError("INCOMPLETE_PLAN")
+    return decisions
+
+
+def correct_shapes(doc, decisions, provider, client):
+    # One bounded request for malformed decisions only. Never replay raw model output.
+    invalid = []
+    for key, value in decisions.items():
+        try:
+            Decision.model_validate(value)
+        except ValidationError:
+            invalid.append(doc.requirements[key])
+    if not invalid or len(invalid) > 6:
+        return
+    try:
+        correction = make_batch(doc, invalid)
+        correction.payload["correctFormat"] = True
+        validate_payload(correction.payload)
+        decisions.update(request_decisions(correction, provider, client))
+    except PlanningError:
+        logging.getLogger(__name__).warning("Model correction unavailable, retaining draft")
+
+
 def generate(doc: Index, provider: Provider, client: httpx.Client) -> list[dict]:
+    started = monotonic()
     for unit in doc.documents:
         if SENSITIVE.search(unit.content) or SENSITIVE.search(unit.path):
             raise PlanningError("SENSITIVE_INPUT")
@@ -363,16 +395,13 @@ def generate(doc: Index, provider: Provider, client: httpx.Client) -> list[dict]
     batches = [make_batch(doc, requirements[i : i + 6]) for i in range(0, len(requirements), 6)]
     result = []
     rejected = []
+    decisions = {}
     for batch in batches:
-        proposal = provider.complete(batch.payload, client)
-        decisions = {
-            d["criterion"]: d for d in proposal.decisions if isinstance(d.get("criterion"), str)
-        }
-        if (
-            len(decisions) != len(proposal.decisions)
-            or decisions.keys() != batch.allowed.keys()
-        ):
-            raise PlanningError("INCOMPLETE_PLAN")
+        decisions.update(request_decisions(batch, provider, client))
+    # Reserve the provider timeout within the control service's 270-second budget.
+    if doc.documents and monotonic() - started < 200:
+        correct_shapes(doc, decisions, provider, client)
+    for batch in batches:
         for key in batch.allowed:
             try:
                 cases = materialize(doc, batch, Decision.model_validate(decisions[key]))

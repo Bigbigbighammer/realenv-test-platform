@@ -27,3 +27,25 @@ export function stageSpec(plan, catalog, groups, levels, index) {
     ...(mode === 'LOAD' ? { load: stageConfig(levels, ids, {}, catalog.limits) } : {}),
   }
 }
+
+export const readinessLabels = {
+  local: '本机可执行',
+  adapter: '接口待适配',
+  manual: '手工核验',
+  incomplete: '缺少步骤',
+}
+
+export function executionReadiness(cases, catalog) {
+  const local = new Set(casesFor(catalog, 'VERIFY').map((c) => c.id))
+  const byId = new Map()
+  const counts = Object.fromEntries(Object.keys(readinessLabels).map((key) => [key, 0]))
+  for (const item of cases) {
+    let key = 'incomplete'
+    if (local.has(item.id)) key = 'local'
+    else if (item.status === 'READY' && item.steps?.length) key = 'adapter'
+    else if (item.reviewSteps?.length) key = 'manual'
+    byId.set(item.id, key)
+    counts[key]++
+  }
+  return { byId, counts }
+}

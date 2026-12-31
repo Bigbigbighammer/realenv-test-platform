@@ -1,4 +1,4 @@
-import { stageList, stageSpec, functionalGroups } from '../src/localStages.js'
+import { stageList, stageSpec, functionalGroups, executionReadiness } from '../src/localStages.js'
 import { sameSchedule, targetLabel } from '../src/phases.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -150,4 +150,17 @@ test('display the destination after environment variable substitution', () => {
     }),
     'http://127.0.0.1:19091/sandbox/v1',
   )
+})
+
+test('execution categories use catalog eligibility and count each case once', () => {
+  const cases = [
+    { id: 'a', status: 'READY', steps: [{}], reviewSteps: ['check'] },
+    { id: 'c', status: 'READY', steps: [{}] },
+    { id: 'd', status: 'PENDING', reviewSteps: ['check'] },
+    { id: 'e', status: 'PENDING', steps: [] },
+  ]
+  const result = executionReadiness(cases, catalog)
+  assert.deepEqual([...result.byId.values()], ['local', 'adapter', 'manual', 'incomplete'])
+  assert.deepEqual(result.counts, { local: 1, adapter: 1, manual: 1, incomplete: 1 })
+  assert.equal(executionReadiness([], catalog).counts.local, 0)
 })

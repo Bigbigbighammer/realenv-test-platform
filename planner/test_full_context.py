@@ -149,3 +149,45 @@ def test_invalid_model_shape_is_isolated_without_using_its_steps():
     assert pending["issue"] and not pending["steps"] and not pending["routes"]
     assert pending["expected"] == "禁止下载"
     assert "unsafe" not in json.dumps(pending)
+
+
+@pytest.mark.parametrize("status", [200, 503])
+def test_one_correction_only_targets_invalid_decision(status):
+    from test_intelligent import decision, fixture
+
+    work = fixture()
+    prd = next(unit for unit in work.units if unit.kind == "PRD")
+    prd.content += "\n## AC-08 下载\n角色：访客\n操作：下载\n预期：禁止下载"
+    calls = []
+
+    def reply(request):
+        data = json.loads(json.loads(request.content)["messages"][1]["content"])
+        calls.append(data)
+        if len(calls) == 1:
+            items = [decision(), {"criterion": "AC-08", "bad": "untrusted-raw"}]
+        else:
+            if status != 200:
+                return httpx.Response(status)
+            items = [
+                {
+                    "criterion": "AC-08",
+                    "links": [],
+                    "scenarios": [],
+                    "reviewSteps": ["检查下载提示"],
+                    "uncertainty": "请补充下载接口",
+                }
+            ]
+        content = json.dumps({"decisions": items})
+        return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
+
+    with httpx.Client(transport=httpx.MockTransport(reply)) as client:
+        ready, pending = generate(index(work), Provider("http://localhost", "mock", ""), client)
+    assert len(calls) == 2 and calls[1]["correctFormat"]
+    assert [c["criterion"] for c in calls[1]["criteria"]] == ["AC-08"]
+    assert "untrusted-raw" not in json.dumps(calls[1])
+    assert ready["steps"] and not pending["steps"]
+    if status == 200:
+        assert pending["issue"] == "请补充下载接口"
+        assert pending["reviewSteps"] == ["检查下载提示"]
+    else:
+        assert "格式无效" in pending["issue"]
