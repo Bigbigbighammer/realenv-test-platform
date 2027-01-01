@@ -45,7 +45,7 @@ class Orders(BaseHTTPRequestHandler):
     do_POST = do_GET = serve
 
 
-def exercise(page, reject):
+def exercise(page, reject, evidence=None):
     require_fixture()
     project = post("projects", 201, json={"name": "订单隔离 " + uuid.uuid4().hex[:8]})[
         "id"
@@ -54,12 +54,18 @@ def exercise(page, reject):
     manifest = [
         {"path": key + "/" + key + ".md", "kind": key} for key in ("PRD", "API")
     ]
+    prd = PRD
+    if evidence:
+        prd = prd.replace(
+            "## AC-02",
+            "页面应显示「订单已创建」\n后端日志应记录「order.created」\n数据库应保存「CREATED」\n## AC-02",
+        )
     version = post(
         root + "/sources",
         201,
         data={"manifest": json.dumps(manifest)},
         files=[
-            ("files", ("PRD.md", PRD.encode())),
+            ("files", ("PRD.md", prd.encode())),
             ("files", ("API.md", API.encode())),
         ],
     )["versionId"]
@@ -115,18 +121,38 @@ def exercise(page, reject):
                 "返回 HTTP 422", timeout=45000
             )
             return
-        expect(page.locator(".report .PASS")).to_have_count(1, timeout=45000)
+        verdict = evidence if evidence and index == 1 else "PASS"
+        expect(page.locator(".report ." + verdict)).to_have_count(1, timeout=45000)
         with page.expect_download() as saved:
             button("导出阶段报告").click()
         data = json.loads(saved.value.path().read_text(encoding="utf8"))
         assert len(data["progress"]["mapping"]) == [2, 1, 12][index - 1]
+        if evidence and index == 1:
+            row = next(r for r in data["report"]["results"] if r["verdict"] == verdict)
+            assert row["originalVerdict"] == "PASS"
+            checks = {c["source"]: c["status"] for c in row["checks"]}
+            assert checks == {
+                "base": "PASS",
+                "ui": "PASS",
+                "log": "INSUFFICIENT" if evidence == "INSUFFICIENT" else "PASS",
+                "db": "FAIL" if evidence == "FAIL" else "PASS",
+            }, row
+            assert row["actual"]["httpStatus"] == ["201", "200"]
+            if evidence != "PASS":
+                return
         button("最终报告").click()
         expect(
             button("导出草稿 JSON" if index < 3 else "导出最终报告 JSON")
         ).to_be_visible()
     with page.expect_download() as saved:
         button("导出最终报告 JSON").click()
-    assert len(json.loads(saved.value.path().read_text(encoding="utf8"))["parts"]) == 3
+    parts = json.loads(saved.value.path().read_text(encoding="utf8"))["parts"]
+    assert len(parts) == 3
+    if evidence:
+        assert any(
+            c.get("evidenceId") for r in parts[0]["results"] for c in r["checks"]
+        )
+        assert all(len(r["checks"]) == 1 for r in parts[-1]["results"])
 
 
 if __name__ == "__main__":

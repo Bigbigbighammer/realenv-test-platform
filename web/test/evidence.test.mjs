@@ -106,3 +106,28 @@ test('read API routes from Markdown headings without double counting', () => {
   const ref = { kind: 'API', file: 'api.md', line: 2, title: 'GET /items/:id', lines: [] }
   assert.deepEqual(apiSources([{ refs: [ref] }])[0].entries[0].routes, [ref.title])
 })
+
+test('saved evidence takes priority over stale local conditions and retains original HTTP outcome', () => {
+  const result = assessResult(
+    {
+      ...row,
+      actual: { httpStatus: ['200'] },
+      traceId: 'trace',
+      originalVerdict: 'PASS',
+      originalReason: 'HTTP 200',
+      verdict: 'FAIL',
+      reason: '状态不符',
+      checks: [
+        { source: 'db', status: 'FAIL', expected: 'created', actual: 'rejected', evidenceId: 'id' },
+      ],
+    },
+    { ui: 'obsolete' },
+  )
+  assert.equal(result.verdict, 'FAIL')
+  assert.deepEqual(
+    result.checks.map((c) => c.source),
+    ['base', 'db'],
+  )
+  assert.equal(result.checks[0].actual, 'HTTP 200')
+  assert.equal(result.checks[1].actual, 'rejected')
+})

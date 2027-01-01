@@ -41,8 +41,24 @@ export function writeRules(key, rules) {
 // The existing verdict may already include a browser check, so keep it intact.
 export function assessResult(row, rules = {}) {
   if (row.verdict === 'SKIPPED') return row
+  // New runs carry the exact requirements and observations in the report.
+  const serverEvidence = row.traceId && Array.isArray(row.checks) && row.originalVerdict
+  if (serverEvidence) {
+    rules = Object.fromEntries(row.checks.map((c) => [c.source, c.expected]))
+  }
+  const originalVerdict = row.originalVerdict || row.verdict
+  const originalReason = row.originalReason || row.reason
+  const http = row.actual?.httpStatus
   const checks = [
-    { source: 'base', status: row.verdict, expected: '计划原始断言', actual: row.reason },
+    {
+      source: 'base',
+      status: originalVerdict,
+      expected: '计划原始断言',
+      actual:
+        http?.length && !originalReason.includes('HTTP ' + http.join(' → '))
+          ? originalReason + ' · HTTP ' + http.join(' → ')
+          : originalReason,
+    },
   ]
   const timing = row.actual
   if (timing?.limitMs != null) {
@@ -67,22 +83,29 @@ export function assessResult(row, rules = {}) {
     const expected = rules[source]
     if (!expected) continue
     const observation = row.checks?.find((c) => c.source === source && c.expected === expected)
-    const status = !observation
-      ? 'UNAVAILABLE'
-      : ['PASS', 'FAIL'].includes(observation.status) &&
-          typeof observation.actual === 'string' &&
-          observation.actual.trim() &&
-          typeof observation.evidenceId === 'string' &&
-          observation.evidenceId.trim()
-        ? observation.status
-        : 'INSUFFICIENT'
+    const status =
+      !observation || observation.status === 'UNAVAILABLE'
+        ? 'UNAVAILABLE'
+        : ['PASS', 'FAIL'].includes(observation.status) &&
+            typeof observation.actual === 'string' &&
+            observation.actual.trim() &&
+            typeof observation.evidenceId === 'string' &&
+            observation.evidenceId.trim()
+          ? observation.status
+          : 'INSUFFICIENT'
     checks.push({
       source,
       status,
       expected,
       actual: observation?.actual || '暂无采集结果',
       evidenceId: observation?.evidenceId,
+      observedAt: observation?.observedAt,
+      target: observation?.target,
     })
+  }
+  // A saved server decision must survive a new browser or stale local settings.
+  if (serverEvidence) {
+    return { ...row, checks, incomplete: checks.some((c) => !['PASS', 'FAIL'].includes(c.status)) }
   }
   const failed = checks.find((c) => c.status === 'FAIL')
   const missing = checks.find((c) => c.status !== 'PASS')
@@ -91,8 +114,8 @@ export function assessResult(row, rules = {}) {
   return {
     ...row,
     checks,
-    originalVerdict: row.verdict,
-    originalReason: row.reason,
+    originalVerdict,
+    originalReason,
     verdict,
     incomplete: checks.some((c) => ['UNAVAILABLE', 'INSUFFICIENT'].includes(c.status)),
     reason:
@@ -123,5 +146,11 @@ export function runRules(id) {
 }
 export function reportForRun(plan, report, runId) {
   const rules = runRules(runId)
-  return { ...assessReport(plan, report, rules || {}), originalOnly: !rules }
+  const legacy = report.results.some(
+    (row) =>
+      row.verdict !== 'SKIPPED' &&
+      !row.traceId &&
+      Object.keys(plan.cases?.find((c) => c.id === row.caseId)?.checks || {}).length,
+  )
+  return { ...assessReport(plan, report, rules || {}), originalOnly: !rules && legacy }
 }

@@ -5,7 +5,7 @@ const props = defineProps({ results: Array, plan: Object })
 const codes = computed(() => new Map(props.plan.cases.map((c) => [c.id, c.code])))
 const checks = computed(() =>
   props.results.flatMap((r) =>
-    (r.checks || []).map((c) => ({ ...c, caseId: r.caseId, stage: r.stage })),
+    (r.checks || []).map((c) => ({ ...c, caseId: r.caseId, stage: r.stage, traceId: r.traceId })),
   ),
 )
 const totals = computed(() =>
@@ -33,7 +33,7 @@ const totals = computed(() =>
         <small v-if="v.missing">含未接入项</small>
       </div>
     </div>
-    <details v-if="checks.length" :open="checks.some((c) => c.status !== 'PASS')">
+    <details v-if="checks.length" :open="checks.some((c) => c.traceId || c.status !== 'PASS')">
       <summary>核对预期与实际 · {{ checks.length }} 项</summary>
       <div v-for="(c, i) in checks" :key="i" class="record">
         <b>
@@ -42,8 +42,11 @@ const totals = computed(() =>
         </b>
         <div>
           预期　{{ c.expected }}
+          <span v-if="c.target">· {{ c.target }}</span>
           <br />
           实际　{{ c.actual }}
+          <small v-if="c.observedAt">· {{ new Date(c.observedAt).toLocaleString() }}</small>
+          <small v-if="c.traceId && c.source === 'base'">· 追踪编号 {{ c.traceId }}</small>
           <small v-if="c.evidenceId">· 证据 {{ c.evidenceId }}</small>
         </div>
         <strong :class="{ warn: c.status !== 'PASS' }">{{ evidenceLabels[c.status] }}</strong>

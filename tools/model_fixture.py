@@ -29,7 +29,13 @@ def decision(item, evidence):
         }
         steps[0]["inputs"] = {"notify": False}
         steps[1]["inputs"] = {"order": "${response.id}"}
+    signals = {
+        source: text.split("「")[1].split("」")[0]
+        for source, text in checks.items()
+        if "「" in text and "」" in text
+    }
     return {
+        "signals": signals,
         "criterion": code,
         "links": [{"ref": key, "reason": "样例同一验收条件"} for key in refs],
         "checks": checks,

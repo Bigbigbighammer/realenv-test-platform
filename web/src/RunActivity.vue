@@ -96,7 +96,7 @@ const phase = computed(() => {
     <p>原始断言 · {{ run.status === 'RUNNING' ? '等待采样结束' : '见阶段报告' }}</p>
     <p v-if="!checks">{{ originalOnly }}</p>
     <p v-for="c in checks" :key="c.id + c.key">
-      {{ codes.get(c.id) }} · {{ channels[c.key] }} · 未接入 · {{ c.expected }}
+      {{ codes.get(c.id) }} · {{ channels[c.key] }} · 待核验 · {{ c.expected }}
     </p>
     <div class="requests">
       <div v-for="r in [...progress.requests].reverse()" :key="r.ordinal">

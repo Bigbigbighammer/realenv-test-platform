@@ -79,6 +79,7 @@ class Decision(StrictOutput):
     uncertainty: str = Field(default="", max_length=250)
     reviewSteps: list[Text] = Field(default_factory=list, max_length=6)
     checks: dict[Literal["ui", "log", "db"], Text] = Field(default_factory=dict)
+    signals: dict[Literal["ui", "log", "db"], Text] = Field(default_factory=dict)
 
 
 class Proposal(StrictOutput):

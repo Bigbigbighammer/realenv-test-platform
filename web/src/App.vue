@@ -734,7 +734,7 @@ function resolveIssue(c, expected) {
                   {{ c.expected || '待补充' }}
                 </div>
                 <div v-for="(text, key) in rules[c.id]" :key="key">
-                  <small>{{ channels[key] }} · 自动识别 · 采集未接入</small>
+                  <small>{{ channels[key] }} · 自动识别 · 执行时核验</small>
                   {{ text }}
                 </div>
                 <div>

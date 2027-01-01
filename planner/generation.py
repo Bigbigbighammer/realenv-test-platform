@@ -325,6 +325,16 @@ def materialize(doc: Index, batch: Batch, decision: Decision) -> list[dict]:
     base = criterion(req, list(dict.fromkeys(routes)), refs)
     if decision.reviewSteps:
         base["reviewSteps"] = decision.reviewSteps
+    if decision.signals:
+        if not decision.signals.keys() <= decision.checks.keys():
+            raise PlanningError("MODEL_OUTPUT")
+        # A model may select evidence, but cannot invent a passing target.
+        lines = [line for ref in base["refs"] for line in [ref["title"], *ref["lines"]]]
+        base["signals"] = {
+            key: text
+            for key, text in decision.signals.items()
+            if any(text in line for line in lines)
+        }
     if "checks" in decision.model_fields_set:
         base["checks"] = decision.checks
     issue = decision.uncertainty or base["issue"]

@@ -116,7 +116,7 @@ function move(id, index) {
             </small>
           </template>
           <small class="unavailable" v-if="r.mode === 'VERIFY' && r.ids.some((id) => rules[id])">
-            补充证据采集未接入，缺少证据时无法判定通过。
+            执行时按用例采集补充证据。未接入或证据不足时不会判定通过。
           </small>
           <small v-if="!planning && r.needsTarget" class="error">
             请选择已授权的 HTTP 或 HTTPS 测试环境。

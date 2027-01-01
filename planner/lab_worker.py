@@ -26,6 +26,7 @@ from jmeter_plan import (
     verdicts,
 )
 from lab_target import ConfigurationError, forward, header_properties, resolve
+from observations import Observations
 
 ROOT = Path(__file__).resolve().parents[1]
 MONITOR = ROOT / ".local" / "lab-monitor.json"
@@ -132,6 +133,7 @@ class Fixture:
         self.auth = steps[0]["authorization"]
         self.target = self.auth["scope"].get("target") or {}
         self.base, self.headers = resolve(self.target)
+        self.evidence = Observations(self.base, steps)
         self.variant = self.auth["scope"]["samples"][0]
         self.session = secrets.token_hex(16)
         self.stop = stop
@@ -267,7 +269,10 @@ class Fixture:
                 label = f"采样器 step-{index}（用例第 {sample.number} 步）"
                 try:
                     code, values = business_http.send(
-                        self.base, self.headers, request, required
+                        self.base,
+                        self.evidence.headers(sample.case, self.headers),
+                        request,
+                        required,
                     )
                 except (httpx.HTTPError, OSError):
                     self.failure = label + "连接失败或超时，请检查环境配置"
@@ -283,7 +288,12 @@ class Fixture:
                     self.halted = True
                 return code, {}
             if self.base:
-                code, body = forward(self.base, self.headers, handler.command, path)
+                code, body = forward(
+                    self.base,
+                    self.evidence.headers(sample.case, self.headers),
+                    handler.command,
+                    path,
+                )
                 if sample.route == UPLOAD and code == 200:
                     self.files[sample.case] = body["data"]["id"]
             elif sample.route == UPLOAD:
@@ -374,6 +384,7 @@ class Fixture:
                 raise ValueError("Unexpected session in raw evidence")
             summary, rows = measurements(raw)
             results = verdicts(self.steps, self.samples, rows, self.browser.observed)
+            self.evidence.evaluate(results)
             return {
                 "summary": summary,
                 "mapping": mapping(self.samples),
