@@ -1,8 +1,9 @@
 """Contracts shared by the graph, HTTP adapter and planning strategies."""
 
+import json
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, StringConstraints, field_validator
 
 Strategy = Literal["A", "B", "C"]
 Kind = Literal["PRD", "API", "MODEL", "CODE"]
@@ -54,6 +55,14 @@ class Step(StrictOutput):
     instruction: Text
     inputs: dict[Text, str | int | bool] = Field(default_factory=dict, max_length=12)
     dependsOn: list[int] = Field(default_factory=list, max_length=8)
+    jsonBody: dict[str, JsonValue] | list[JsonValue] | None = None
+
+    @field_validator("jsonBody")
+    @classmethod
+    def bounded_body(cls, body):
+        if len(json.dumps(body, ensure_ascii=False, allow_nan=False).encode()) > 8192:
+            raise ValueError("Body too large")
+        return body
 
 
 class Scenario(StrictOutput):

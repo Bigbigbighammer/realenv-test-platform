@@ -19,7 +19,14 @@ const operators = { eq: '=', lte: '≤', matches: '符合' }
           取自步骤 {{ binding.stepNo }} 的响应
           <code>{{ binding.responsePath }}</code>
         </div>
-        <pre v-if="Object.keys(step.inputs).length">{{ JSON.stringify(step.inputs, null, 2) }}</pre>
+        <template v-if="Object.keys(step.inputs).length">
+          <small>{{ step.jsonBody != null ? '路径与查询参数' : '请求参数' }}</small>
+          <pre>{{ JSON.stringify(step.inputs, null, 2) }}</pre>
+        </template>
+        <template v-if="step.jsonBody != null">
+          <small>JSON 请求体</small>
+          <pre>{{ JSON.stringify(step.jsonBody, null, 2) }}</pre>
+        </template>
       </li>
     </ol>
     <div v-if="item.assertion">

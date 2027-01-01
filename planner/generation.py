@@ -9,6 +9,7 @@ from time import monotonic
 import httpx
 from pydantic import ValidationError
 
+from business_http import response_keys
 from documents import Index, Section, candidates, sections
 from domain import Decision, Extraction, PlanningError, Scenario
 from provider import PROMPT_VERSION, SENSITIVE, Provider
@@ -240,19 +241,27 @@ def extraction_rules(doc: Index, selected: set[str]) -> dict:
     return rules
 
 
-def bindings(steps: list[dict], dependencies: list[int], path: str, rules: dict) -> dict:
-    """Bind path variables only to response fields explicitly declared by the contract."""
+def bindings(
+    steps: list[dict], dependencies: list[int], path: str, rules: dict, required: set[str]
+) -> dict:
+    """Bind path and payload references only to contract-declared response fields."""
     outputs = {}
     for number in dependencies:
         previous = steps[number - 1]
         route = previous["method"], previous["path"]
         for key, sources in rules.get(route, {}).items():
-            if "{" + key + "}" not in path and ":" + key not in path.split("/"):
+            if (
+                key not in required
+                and "{" + key + "}" not in path
+                and ":" + key not in path.split("/")
+            ):
                 continue
             if key in outputs or len(sources) != 1:
                 raise PlanningError("INVALID_DEPENDENCY")
             (source,) = sources
             outputs[key] = {"stepNo": number, "responsePath": source}
+    if not required.issubset(outputs):
+        raise PlanningError("INVALID_DEPENDENCY")
     return outputs
 
 
@@ -268,7 +277,12 @@ def compile_steps(
             raise PlanningError("INVALID_DEPENDENCY")
         method, path = routes[step.routeId].split(maxsplit=1)
         deps = sorted(set(step.dependsOn))
-        bound = bindings(steps, deps, path, rules)
+        if step.jsonBody is not None and (
+            method not in {"POST", "PATCH", "PUT"} or routes[step.routeId] == "POST /files"
+        ):
+            raise PlanningError("MODEL_OUTPUT")
+        required = response_keys([step.inputs, step.jsonBody])
+        bound = bindings(steps, deps, path, rules, required)
         steps.append(
             {
                 "stepNo": i,
@@ -277,8 +291,11 @@ def compile_steps(
                 "path": path,
                 "instruction": step.instruction,
                 "inputs": {
-                    key: value for key, value in step.inputs.items() if key not in bound
+                    key: value
+                    for key, value in step.inputs.items()
+                    if key not in bound or key in required
                 },
+                **({"jsonBody": step.jsonBody} if step.jsonBody is not None else {}),
                 "bindings": bound,
                 "dependsOn": deps,
                 "ref": ref,
@@ -322,7 +339,14 @@ def materialize(doc: Index, batch: Batch, decision: Decision) -> list[dict]:
             [
                 scenario.preconditions,
                 [
-                    (s["method"], s["path"], s["inputs"], s["dependsOn"], s["bindings"])
+                    (
+                        s["method"],
+                        s["path"],
+                        s["inputs"],
+                        s.get("jsonBody"),
+                        s["dependsOn"],
+                        s["bindings"],
+                    )
                     for s in steps
                 ],
             ],

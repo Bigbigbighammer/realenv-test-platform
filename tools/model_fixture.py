@@ -19,6 +19,16 @@ def decision(item, evidence):
         {"routeId": route, "instruction": item["title"], "dependsOn": [i] if i else []}
         for i, route in enumerate(routes)
     ]
+    if [path for ref in refs.values() for path in ref["routes"].values()] == [
+        "POST /orders",
+        "GET /orders/{id}",
+    ]:
+        steps[0]["jsonBody"] = {
+            "items": [{"sku": "fixture", "quantity": 2}],
+            "team": "${team}",
+        }
+        steps[0]["inputs"] = {"notify": False}
+        steps[1]["inputs"] = {"order": "${response.id}"}
     return {
         "criterion": code,
         "links": [{"ref": key, "reason": "样例同一验收条件"} for key in refs],

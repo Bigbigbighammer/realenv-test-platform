@@ -65,3 +65,66 @@ def test_compiler_uses_order_and_omits_private_values():
     case["routes"][0] = "GET /items"
     with pytest.raises(ValueError):
         schedule([case])
+
+
+def test_nested_body_and_response_binding_survive_planning():
+    from test_intelligent import decision, fixture, run
+
+    work = fixture()
+    api = next(unit for unit in work.units if unit.kind == "API")
+    api.content = "## 订单\nPOST /orders\n提取：id=$.data.id\nPATCH /items"
+    proposal = decision()
+    step = proposal["scenarios"][0]["steps"][1]
+    step["inputs"] = {"notify": False}
+    step["jsonBody"] = {
+        "items": [{"orderId": "${response.id}", "team": "${team}", "note": None}]
+    }
+    result = run(work, [proposal], [])[0]["steps"][1]
+    request = prepare(result, {"team": "demo"}, {(1, "$.data.id"): 28})
+    assert request.path == "/items?notify=false"
+    assert json.loads(request.body) == {
+        "items": [{"orderId": 28, "team": "demo", "note": None}]
+    }
+    assert step["jsonBody"]["items"][0]["orderId"] == "${response.id}"
+
+
+def test_no_implicit_response_disclosure():
+    from domain import PlanningError
+    from test_intelligent import decision, fixture, run
+
+    proposal = decision()
+    proposal["scenarios"][0]["steps"][1]["inputs"] = {"token": "${response.secret}"}
+    with pytest.raises(PlanningError, match="INVALID_DEPENDENCY"):
+        run(fixture(), [proposal], [])
+
+
+def test_invalid_body_and_size_are_rejected():
+    from pydantic import ValidationError
+
+    from domain import Step
+
+    with pytest.raises(ValidationError):
+        Step(routeId="D1.1", instruction="创建", jsonBody=["x" * 8192])
+    with pytest.raises(ValueError):
+        prepare({"method": "GET", "path": "/orders", "jsonBody": []}, {}, {})
+    with pytest.raises(KeyError):
+        prepare(
+            {"method": "POST", "path": "/orders", "jsonBody": [{"x": "${missing}"}]}, {}, {}
+        )
+
+
+def test_body_is_part_of_scenario_identity():
+    from copy import deepcopy
+
+    from test_intelligent import decision, fixture, run
+
+    work = fixture()
+    api = next(unit for unit in work.units if unit.kind == "API")
+    api.content = "## 订单\nPOST /orders\nGET /orders"
+    proposal = decision()
+    first = proposal["scenarios"][0]
+    first["steps"][0]["jsonBody"] = {"items": []}
+    second = deepcopy(first)
+    second["steps"][0]["jsonBody"] = {"items": [{"count": 1}]}
+    proposal["scenarios"].append(second)
+    assert len(run(work, [proposal], [])) == 2

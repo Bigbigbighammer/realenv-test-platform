@@ -36,14 +36,16 @@ class Orders(BaseHTTPRequestHandler):
         self.server.calls.append(
             (self.command, self.path, self.headers.get("X-Team"), body)
         )
-        self.send_response(201 if self.command == "POST" else 200)
+        self.send_response(
+            422 if self.server.reject else (201 if self.command == "POST" else 200)
+        )
         self.end_headers()
         self.wfile.write(b'{"data":{"id":"order-17"}}')
 
     do_POST = do_GET = serve
 
 
-def exercise(page):
+def exercise(page, reject):
     require_fixture()
     project = post("projects", 201, json={"name": "订单隔离 " + uuid.uuid4().hex[:8]})[
         "id"
@@ -102,9 +104,17 @@ def exercise(page):
     expect(page.get_by_role("dialog")).to_contain_text("共 2 / 32")
     page.keyboard.press("Escape")
     button("返回工作台").click()
+    page.locator(".grid.row").first.click()
+    expect(page.locator(".steps").first).to_contain_text("JSON 请求体")
+    expect(page.locator(".steps").first).to_contain_text("quantity")
     for index in (1, 2, 3):
         page.locator("nav").get_by_role("button", name="执行测试", exact=True).click()
         button(f"执行第 {index} 阶段").click()
+        if reject:
+            expect(page.locator(".report")).to_contain_text(
+                "返回 HTTP 422", timeout=45000
+            )
+            return
         expect(page.locator(".report .PASS")).to_have_count(1, timeout=45000)
         with page.expect_download() as saved:
             button("导出阶段报告").click()
@@ -122,25 +132,38 @@ def exercise(page):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--local", action="store_true", required=True)
-    parser.parse_args()
+    parser.add_argument("--reject", action="store_true")
+    args = parser.parse_args()
     with (
         ThreadingHTTPServer(("127.0.0.1", 17946), Orders) as server,
         sync_playwright() as pw,
     ):
         server.calls = []
+        server.reject = args.reject
         threading.Thread(target=server.serve_forever, daemon=True).start()
         browser = pw.chromium.launch(channel="chrome", headless=True)
         page = browser.new_page()
         try:
-            exercise(page)
+            exercise(page, args.reject)
         finally:
             browser.close()
             server.shutdown()
+        if args.reject:
+            assert len(server.calls) == 1 and server.calls[0][0] == "POST"
+            print("Verified rejection stops dependent requests")
+            raise SystemExit(0)
         assert (
             server.calls
             == [
-                ("POST", "/v1/orders", "orders", b"{}"),
-                ("GET", "/v1/orders/order-17", "orders", b""),
+                (
+                    "POST",
+                    "/v1/orders?notify=false",
+                    "orders",
+                    json.dumps(
+                        {"items": [{"sku": "fixture", "quantity": 2}], "team": "orders"}
+                    ).encode(),
+                ),
+                ("GET", "/v1/orders/order-17?order=order-17", "orders", b""),
             ]
             + [("GET", "/v1/orders", "orders", b"")] * 13
         )

@@ -133,6 +133,22 @@ GET /orders
 ```
 
 - 使用不带域名、查询串或片段的相对路径，整个方法和路径最长 160 个字符。段支持字母数字、下划线、短横线、波浪号及非首位的点。路径占位符支持 `{id}` 和 `:id`。依赖步骤从契约声明的响应字段提取值，其余占位符先用步骤输入，再用同名环境变量。输入值可用 `${name}` 引用环境变量。
-- GET、DELETE 的剩余输入转为查询参数。POST、PUT、PATCH 的剩余输入转为扁平 JSON 对象。执行网关解析业务数据和认证，JMX 和 JTL 不保存请求正文、实际参数及响应正文。脚本使用运行时网关，下载后无法脱离平台直接执行。
+- GET、DELETE 的剩余输入转为查询参数。POST、PUT、PATCH 可在步骤中提供独立的 jsonBody，支持嵌套对象和数组，模型生成时最多 8192 字节。此时 inputs 剩余字段转为查询参数。省略 jsonBody 时保持旧计划行为，将剩余输入作为扁平 JSON 对象。执行网关解析业务数据和认证，JMX 和 JTL 不保存请求正文、实际参数及响应正文。脚本使用运行时网关，下载后无法脱离平台直接执行。
 - 末步有明确 HTTP 状态断言时按指定状态比较，其他业务请求检查 2xx。业务文本缺少可核验证据时显示证据不足。只有单步 GET 且引用的 API 段落单独写明 `只读：GET /orders` 等完整声明时才加入性能阶段。报告按相同计划修订、分组与环境版本汇总。
 - 本机回归可单独将 `REALENV_LAB_TARGETS` 设为 `http://127.0.0.1:17946`，配置 JMETER_HOME，用 `python tools/dev.py --fixture-model` 启动，再运行 `python tools/business_smoke.py --local`。回归创建合成项目和临时订单服务，验证目录、文档复用、关联 ID、请求头及三个阶段的报告。结束后关闭该启动器并恢复常规配置。
+
+### 跨步骤传参
+
+步骤 1 的 API 契约如声明 `提取：id=$.data.id`，依赖步骤可将 `${response.id}` 作为查询参数或嵌套 JSON 中的完整值。示例中 `team` 来自项目环境，`orderId` 来自前序响应。引用名必须唯一且来自 dependsOn 明确列出的步骤。仅提取符合路径段规则的字符串或整数，不执行表达式。
+
+```json
+{
+  "routeId": "D2.1",
+  "instruction": "为已有订单提交商品明细",
+  "dependsOn": [1],
+  "inputs": {"notify": false},
+  "jsonBody": {"orderId": "${response.id}", "team": "${team}", "items": [{"sku": "fixture", "quantity": 2}]}
+}
+```
+
+如果前置请求返回非成功状态，阶段会中止，报告给出采样器、用例步骤号与 HTTP 状态。连接失败或提取失败仅返回分类提示，不展示响应正文。在上述回归环境中用 `python tools/business_smoke.py --local --reject` 可验证创建订单收到 422 后不继续查询。

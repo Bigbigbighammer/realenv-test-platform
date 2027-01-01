@@ -29,16 +29,41 @@ class Request:
     body: bytes
 
 
+REFERENCE = re.compile(r"[$][{]response[.](\w+)[}]")
+
+
+def response_keys(value):
+    if isinstance(value, dict):
+        value = list(value.values())
+    if isinstance(value, list):
+        return {key for child in value for key in response_keys(child)}
+    match = REFERENCE.fullmatch(value) if isinstance(value, str) else None
+    return {match[1]} if match else set()
+
+
 def prepare(step, variables, outputs):
     method = step["method"]
     path = step["path"]
     gateway_path(method + " " + path)
-    args = dict(step.get("inputs", {}))
-    for key, value in args.items():
-        if type(value) not in (str, int, bool):
-            raise ValueError("Invalid request input")
-        if isinstance(value, str) and re.fullmatch(r"[$][{]\w+[}]", value):
-            args[key] = variables[value[2:-1]]
+
+    def resolve(value):
+        if isinstance(value, list):
+            return [resolve(v) for v in value]
+        if isinstance(value, dict):
+            return {k: resolve(v) for k, v in value.items()}
+        if isinstance(value, str):
+            ref = REFERENCE.fullmatch(value)
+            if ref:
+                binding = step["bindings"][ref[1]]
+                return outputs[(binding["stepNo"], binding["responsePath"])]
+            if re.fullmatch(r"[$][{]\w+[}]", value):
+                return variables[value[2:-1]]
+        return value
+
+    args = resolve(step.get("inputs", {}))
+    if any(type(value) not in (str, int, bool) for value in args.values()):
+        raise ValueError("Invalid request input")
+    used = set()
 
     def parameter(match):
         key = match[1] or match[2]
@@ -46,18 +71,27 @@ def prepare(step, variables, outputs):
         if binding:
             value = outputs[(binding["stepNo"], binding["responsePath"])]
         else:
-            value = args.pop(key, variables.get(key))
+            value = args.get(key, variables.get(key))
+        used.add(key)
         if type(value) not in (str, int) or not LITERAL.fullmatch(str(value)):
             raise ValueError("Missing or unsafe path parameter")
         return str(value)
 
     path = PARAM.sub(parameter, path)
+    query = {key: value for key, value in args.items() if key not in used}
+    payload = step.get("jsonBody")
     body = b""
     if method in ("GET", "DELETE"):
-        if args:
-            path += "?" + str(httpx.QueryParams(args))
+        if payload is not None:
+            raise ValueError("Unexpected body")
     else:
-        body = json.dumps(args, ensure_ascii=False).encode()
+        if payload is None:
+            payload, query = query, {}
+        else:
+            payload = resolve(payload)
+        body = json.dumps(payload, ensure_ascii=False, allow_nan=False).encode()
+    if query:
+        path += "?" + str(httpx.QueryParams(query))
     if len(path.encode()) + len(body) > 65536:
         raise ValueError("Request exceeds stage budget")
     return Request(method, path, body)

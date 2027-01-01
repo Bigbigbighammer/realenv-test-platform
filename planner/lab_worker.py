@@ -162,6 +162,7 @@ class Fixture:
         self.lock = threading.Lock()
         self.next_at = 0
         self.halted = False
+        self.failure = ""
         self.arrivals = set()
 
     def handler(self):
@@ -263,11 +264,22 @@ class Fixture:
                     for binding in step.get("bindings", {}).values()
                     if binding["stepNo"] == sample.number
                 }
-                code, values = business_http.send(self.base, self.headers, request, required)
+                label = f"采样器 step-{index}（用例第 {sample.number} 步）"
+                try:
+                    code, values = business_http.send(
+                        self.base, self.headers, request, required
+                    )
+                except (httpx.HTTPError, OSError):
+                    self.failure = label + "连接失败或超时，请检查环境配置"
+                    raise
+                except (ValueError, KeyError):
+                    self.failure = label + "响应超限或无法提取依赖字段，请核对接口契约"
+                    raise
                 for key, value in values.items():
                     self.outputs[sample.case][sample.number, key] = value
                 error = code != sample.expected if sample.expected else not 200 <= code < 300
                 if error and sample.number < len(steps):
+                    self.failure = label + f"返回 HTTP {code}，已停止后续步骤"
                     self.halted = True
                 return code, {}
             if self.base:
@@ -350,7 +362,7 @@ class Fixture:
             if interrupted:
                 return {
                     "complete": False,
-                    "reason": "采样中止，核对授权与监控状态",
+                    "reason": self.failure or "采样中止，核对授权与监控状态",
                     "cleaned": not self.files,
                     "cleanup": cleanup,
                 }
@@ -372,7 +384,7 @@ class Fixture:
                 "results": results,
                 "cleaned": not self.files,
                 "complete": len(rows) == len(self.samples) and not self.halted,
-                "reason": "隔离检查、授权、预算或采样完整性未通过",
+                "reason": self.failure or "隔离检查、授权、预算或采样完整性未通过",
             }
 
     def run_jmeter(self, folder):
